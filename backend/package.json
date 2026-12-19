@@ -1,0 +1,19 @@
+{
+  "name": "autopilot-clone-backend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Clean-room replacement backend for the AutoPilot clone (zero dependencies, Node >=18)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test.js"
+  },
+  "dependencies": {
+    "puppeteer-core": "^26.1.0",
+    "socks-proxy-agent": "^10.1.0",
+    "ws": "^8.23.2"
+  },
+  "devDependencies": {
+    "jsdom": "^31.3.0"
+  }
+}
