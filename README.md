@@ -1,61 +1,88 @@
-# AutoPilot 3.1.0 — clean-room clone
+# AutoPilot clone
 
-Reimplementation (from REA + JADX recon evidence, **no original code copied**) of the
-`com.autowork.pro` AutoPilot app: multi-tab WebView automation sessions + schedules/workflows,
-with a VPN/proxy subsystem (OpenVPN directory, SOCKS5 relays, Cloudflare WARP, custom WireGuard),
-Google sign-in, and a Firebase-style kill-switch.
+Multi-tab browser automation app: a vanilla-JS web UI plus a Node backend that drives real
+Chromium over raw CDP (one isolated `BrowserContext` per tab, optional per-tab SOCKS5/HTTP
+proxy, per-tab device fingerprint, workflow steps, schedules, live monitor).
+
+Clean-room reimplementation of `com.autowork.pro` from REA + JADX recon evidence (no original
+code copied). See `docs/` for the recon write-ups.
 
 ## Layout
+
 | Path | What |
 |---|---|
-| `web/` | Working clone UI + workflow (vanilla HTML/CSS/JS, localStorage). Splash → onboarding gate → login → Home / Sessions (+editor, workflow steps, Live Monitor with Countdown Board, Tab Detail) / Schedules / VPN / Profile. Real Chromium automation engine + VPN state machine. |
-| `backend/` | Zero-dependency Node replacement backend (Firebase `app_control.json`, auth stub, OpenVPN directory, SOCKS5 list, WARP-register mock, sessions/schedules store) + static web serving. |
-| `docs/RECON-SUMMARY.md` | Recon evidence: identity, architecture, Room schema, workflow, JS-in-WebView finding |
-| `docs/BACKEND.md` | Original endpoints vs clone endpoints, contracts |
-| `docs/NATIVE-PORT.md` | Faithful Kotlin/Compose port spec (why it isn't built on Termux, build recipe) |
-| `recon/jadx-src/` | Local JADX decompile reference (52 MB, **not part of the clone**, git-ignored) |
+| `web/` | The UI (vanilla HTML/CSS/JS, `localStorage`). `app.js` holds the views **and the automation engine** (timers, sessions, proxy vault, device catalogue, spoofing). |
+| `backend/` | Node server: static web serving + API + Chromium CDP driver (`chromium.js`), SOCKS helpers (`socks.js`), store (`db.js`). |
+| `docs/` | Recon summary, backend contract notes, native port spec, and `MEMORY-LOG.md` (project history / decisions). |
+| `tests/` | Python UI test suites (drive the real app in Chromium) + fixtures (`http_status_srv.py`, `auth_socks_real.cjs`, `ensure_servers.sh`). |
 
-## Run it
+## Run
+
 ```bash
-cd backend && ./start.sh       # http://localhost:8787 — watchdog restarts on crash
-cd backend && npm start        # same, without watchdog
-cd backend && npm test         # 24 assertions (API + real Chromium)
-cd backend && node test-e2e.mjs  # jsdom UI E2E against the running backend
+cd backend
+./start.sh            # watchdog, http://127.0.0.1:8787
+npm start             # no watchdog
+npm test              # backend assertions (API + real Chromium)
+node test-e2e.mjs     # jsdom UI E2E against the running backend
 ```
-Chromium binary: `pkg install tur-repo x11-repo chromium` (159 arm64 at
-`$PREFIX/bin/chromium-browser`, override with `CHROMIUM_PATH`). On this Termux device:
-`./start.sh` then open `http://localhost:8787` in the phone browser.
 
-## Honest scope
-- ✅ UI, workflow, data model, backend contracts — implemented & tested (web + Node)
-- ✅ **Real Chromium is the only engine (no DDG / no fetch fallback)**: each tab opens its
-  target URL in a real Chromium 159 process over raw CDP, in its own isolated
-  `BrowserContext` (cookies/storage/cache/permissions). Workflow actions (navigate, click,
-  type, Enter, scroll, dismiss popups, auto-click, extract text, run JS, refresh) are
-  executed inside that real page. Live view is a real screenshot; tap = click, type box =
-  keystrokes. Each tab gets its **own device profile** (Pixel 7 → Galaxy S24 → Nothing
-  Phone (2) → iPhone 15 Pro → Xiaomi 14 → OnePlus 12 → Walton NexG N73 → Pixel 8; desktops
-  in DESKTOP mode): UA + viewport emulated in Chromium.
-- ✅ **Live countdowns**: every tab shows “Chromium opening in Ns” (10 s cold / 3 s warm)
-  until the page exists, then the next scheduled action (“Scroll down in 5s”, “Click in
-  8s”, “Refresh page in 12s”). The **Countdown Board** in Live Monitor lists all tabs and
-  their countdowns in one place, updated every 500 ms.
-- ✅ **Per-tab distinct exit IP when a working SOCKS5 proxy is assigned**: live public lists
-  are fetched and *probed* (`/v1/proxies/live`, `/v1/proxies/probe`, `/v1/exit-ip` via
-  Cloudflare trace); verified proxies are assigned one per tab and the real exit IP is shown
-  per tab. Your own proxies (VPN → Engine → “Your own SOCKS5 proxies”, `ip:port` per line)
-  are probed first. **Evidence/limit:** on the recon device's network, 60/60 public-list
-  candidates tested dead (likely outbound SOCKS blocked/stale lists), so tabs honestly fall
-  back to the local IP (same for all) and say so — distinct IPs need reachable proxies
-  (yours, or a network that allows them). A browser cannot give 10 tabs 10 IPs by itself.
-- ✅ Recon: architecture / backend / workflow fully documented (4 REA agents + local JADX)
-- ⚠️ Real Android `VpnService` tunnels, *native* WebView JS injection, Shizuku/root shell
-  commands, WorkManager/boot recovery — **native-only, spec'd in `docs/NATIVE-PORT.md`**,
-  not buildable on this arm64 host (no Android SDK; Google build-tools are x86_64).
-  Browser-level spoofing covers UA/viewport/platform/languages — not GPU/canvas/WebRTC
-  fingerprints. Auth is a dev stub — verify Google ID tokens before production.
+Then open `http://localhost:8787` in a browser.
 
-## Tools installed for this work (Termux)
-`pkg install openjdk-21 jadx tur-repo x11-repo chromium` — Chromium 159 arm64 runs the real
-engine; JADX 1.5.7 CLI decompiles fine on arm64 even though REA's
-built-in JADX provider is `unsupported_host` here. Node 26 + pnpm were already present.
+Environment variables: `PORT` (default 8787), `CHROMIUM_PATH` (override the browser binary),
+`CHROMIUM_MAX_PAGES` (default 10).
+
+## UI tests (`tests/`)
+
+The suites drive the app inside a real Chromium page and assert on the live DOM/state.
+
+```bash
+./tests/ensure_servers.sh          # backend :8787, status server :8791, SOCKS fixture :18099
+python3 tests/ui_no_sessions_test.py
+python3 tests/ui_stale_state_test.py
+python3 tests/ui_proxy_fix_test.py
+python3 tests/ui_proxy_failover_test.py
+python3 tests/ui_refresh_target_test.py
+python3 tests/ui_timing_ui_test.py
+python3 tests/ui_recover_test.py
+python3 tests/ui_race_guard_test.py
+python3 tests/ui_vault_test.py
+python3 tests/ui_webshare_keep_test.py
+python3 tests/ui_icon_test.py
+python3 tests/ui_check_icon_test.py
+```
+
+They use **test-only dummy credentials**; no real proxy logins are stored in this repo.
+
+## Behaviour that must not regress
+
+- **Refresh always re-opens the configured target URL.** Each tab keeps a fixed `targetUrl`
+  (`tabTarget()`); a smart-link redirect only updates `t.url` for display. Manual navigation
+  (address bar / link click) updates `targetUrl`.
+- **Proxy Vault never overwrites a working login.** Importing proxies from a different
+  Webshare key (same `host:port`, different credentials) keeps the old entry and adds the new
+  one separately; `px-restore` dedupes by `host:port|username|password`.
+- **Dead proxies rotate automatically.** Proxy connection errors mark the Vault entry failed
+  and switch the tab to another proxy; only when nothing is left does the tab fall back to the
+  local IP (with a warning).
+- **Exact intervals.** Refresh/scroll timers fire at the configured seconds (no randomization)
+  and are re-anchored after each action completes.
+- **Stale state is sanitized on load.** `RUNNING`/`PAUSED` sessions become `STOPPED`, stale
+  `LOADING` tabs become `IDLE`, runtime flags and timers are cleared.
+- **UI conventions.** English strings only, no visible "Chromium" wording, Lucide SVG icons
+  (`LI(name)` + `LUCIDE_PATHS`) instead of emoji, monochrome liquid-glass theme.
+
+## Device catalogue
+
+`MOBILE_DEVICES` (30 profiles) and `DESKTOP_DEVICES` (3) in `web/app.js`: UA, model, OS,
+Chrome version, chipset, DPR, resolution, cores, RAM, touch, GPU, platform, vendor and
+language are internally consistent per profile. Spoofing covers UA/UA-CH, viewport, DPR,
+platform, languages, `Intl` locale, hardware concurrency, device memory, screen, WebGL vendor
+and canvas noise. It does not defeat every fingerprinting technique.
+
+## Honest limits
+
+- Free/shared proxies die often; a proxy that passes the Vault test can still time out under
+  a full page load. The app rotates away from failing ones.
+- Real Android `VpnService` tunnels, native WebView injection and Shizuku/root shell commands
+  are native-only — spec in `docs/NATIVE-PORT.md`.
+- Auth is a local stub; there is no server-side user database.
