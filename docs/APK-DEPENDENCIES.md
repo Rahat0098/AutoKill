@@ -15,13 +15,17 @@ The APK should show this short English list on first launch:
 | Item | Required | Approximate download |
 |---|---:|---:|
 | AutoPilot APK | Yes | App-specific |
-| Android System WebView | Yes, normally pre-installed | Varies by device; update from Google Play |
+| Android browser engine (Chromium-compatible) | Yes | Varies by engine release and ABI |
 | Shizuku | Yes for advanced system-access features | Varies by release; download from the official Shizuku release page |
 | Proxy list / credentials | Only when using proxies | User-provided; no fixed size |
 
 **Root is not required** when Shizuku is available and the device permits the requested
 operations. The app must explain that Shizuku is a separate app and requires the user
 to start it through Wireless Debugging/USB debugging.
+
+The browser engine must be an Android-compatible engine that the app can control. A
+normal Google Chrome installation is not sufficient: another APK cannot control Chrome's
+tabs or inject the per-tab automation context because of Android app sandboxing.
 
 ## Do not ask APK users to download
 
@@ -31,10 +35,38 @@ to start it through Wireless Debugging/USB debugging.
 - Android Studio or Android SDK
 - Google login or Google Play Services for authentication
 
-Android System WebView is the preferred engine because it is already maintained by the
-device/Google Play system. Bundling Chromium would make the APK much larger. A true
-Chromium-based APK requires an Android-compatible engine such as GeckoView or a native
-WebView build, not the desktop binary used by this repository.
+Android System WebView is the smallest practical option when its WebView APIs are enough,
+but it does not provide the same raw-CDP control as this repository. For full feature
+parity, download a signed Android browser-engine companion designed for AutoPilot. It
+must expose an app-controlled bridge for isolated tabs, DOM evaluation, input, downloads,
+new-tab events, proxy routing and timezone override. Do not download an arbitrary
+desktop Chromium archive.
+
+## What the automation agent does
+
+The current agent is a deterministic DOM/heuristic agent, not an external LLM. In an
+opened tab it can:
+
+- read visible page text, headings, links, buttons and form controls;
+- inspect the DOM and identify relevant `Continue`, `Next`, `Verify`, `Download`,
+  `Get file`, `Submit` and similar actions;
+- scroll the page and nested scroll containers, wait for timers and selectors, and
+  re-scan after the page changes;
+- click safe relevant actions, fill inputs, press Enter, submit forms and run custom JS;
+- close consent banners, popups and overlays, and remove ad/overlay elements when enabled;
+- capture `window.open`/new-tab URLs, follow useful links and reject obvious ad/tracking
+  destinations;
+- detect countdown text, disabled buttons, meta-refresh and delayed redirects;
+- click download/file buttons and follow interstitial download pages;
+- detect the configured Main URL, stay there for the selected time, then restart a chain;
+- recover from a stuck chain by opening Main URL directly after the configured timeout;
+- watch proxy-detection pages and, when `Rotate proxy on` is enabled, replace flagged tabs
+  with clean proxies after the detection threshold.
+
+“Read the whole website” means reading the currently opened page's accessible DOM/text;
+it does not crawl unrelated pages across the Internet or understand arbitrary content
+like a human. The agent must retain safe-click rules and never click payment, purchase,
+delete or logout actions automatically.
 
 ## Download screen rules
 
