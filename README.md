@@ -74,6 +74,13 @@ gradle wrapper --gradle-version 8.7
 
 The APK will be written to `android/app/build/outputs/apk/debug/app-debug.apk`.
 
+### Build from a phone with GitHub Actions
+
+No PC is required. Push to `main` automatically starts `.github/workflows/build-apk.yml`.
+From the GitHub mobile app or browser, open **Actions → Build AutoKill APK → Run workflow**
+and select `main`. When it finishes, open the run, scroll to **Artifacts**, download
+`AutoKill-debug-apk`, extract the ZIP and install `app-debug.apk` on Android.
+
 ## Behaviour that must not regress
 
 - **Refresh always re-opens the configured target URL.** Each tab keeps a fixed `targetUrl`
