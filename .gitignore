@@ -6,3 +6,10 @@ backend/node_modules/
 .DS_Store
 core
 *.core
+android/.gradle/
+android/local.properties
+android/**/build/
+*.apk
+*.aab
+*.keystore
+*.jks

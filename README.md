@@ -15,6 +15,7 @@ code copied). See `docs/` for the recon write-ups.
 | `backend/` | Node server: static web serving + API + Chromium CDP driver (`chromium.js`), SOCKS helpers (`socks.js`), store (`db.js`). |
 | `docs/` | Recon summary, backend contract notes, native port spec, and `MEMORY-LOG.md` (project history / decisions). |
 | `tests/` | Python UI test suites (drive the real app in Chromium) + fixtures (`http_status_srv.py`, `auth_socks_real.cjs`, `ensure_servers.sh`). |
+| `android/` | AutoKill Android controller shell and Gradle project; the browser engine is intentionally downloaded separately. |
 
 ## Run
 
@@ -54,6 +55,14 @@ They use **test-only dummy credentials**; no real proxy logins are stored in thi
 
 The web clone uses a local device profile and does not require Google or email sign-in.
 The native APK dependency plan is documented in [`docs/APK-DEPENDENCIES.md`](docs/APK-DEPENDENCIES.md).
+
+## Android APK
+
+The Android project is under `android/`. Open it in Android Studio with SDK 35 and
+build `:app:assembleDebug`. The current shell shows the first-run dependency screen
+and loads the shared UI assets. Full native automation still requires publishing the
+signed `AutoKill Android Browser Engine` companion and implementing the Binder/AIDL
+bridge described in [`docs/AUTOKILL-ANDROID-PORT.md`](docs/AUTOKILL-ANDROID-PORT.md).
 
 ## Behaviour that must not regress
 
