@@ -3,6 +3,7 @@ package com.autokill.app;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.webkit.WebSettings;
@@ -12,6 +13,8 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import rikka.shizuku.Shizuku;
 
 /**
  * Small AutoKill controller shell.
@@ -27,6 +30,10 @@ public final class MainActivity extends Activity {
     private EngineInstaller.Release engineRelease;
     private TextView engineStatus;
     private Button engineButton;
+    private TextView shizukuStatus;
+    private Button shizukuButton;
+    private Button continueButton;
+    private static final int SHIZUKU_REQUEST_CODE = 7001;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -67,17 +74,21 @@ public final class MainActivity extends Activity {
         engineButton.setOnClickListener(v -> downloadEngine());
         root.addView(engineButton);
 
-        Button shizuku = new Button(this);
-        shizuku.setText("Get Shizuku");
-        shizuku.setOnClickListener(v -> openUrl(
-                "https://github.com/RikkaApps/Shizuku/releases/latest"));
-        root.addView(shizuku);
+        shizukuStatus = text("Checking Shizuku status…", 14);
+        root.addView(shizukuStatus);
+        shizukuButton = new Button(this);
+        shizukuButton.setText("Checking Shizuku…");
+        shizukuButton.setEnabled(false);
+        shizukuButton.setOnClickListener(v -> handleShizukuAction());
+        root.addView(shizukuButton);
 
-        Button continueButton = new Button(this);
+        continueButton = new Button(this);
         continueButton.setText("Open AutoKill");
+        continueButton.setEnabled(false);
         continueButton.setOnClickListener(v -> openSharedUi());
         root.addView(continueButton);
         setContentView(root);
+        checkShizuku();
         EngineInstaller.fetch(ENGINE_MANIFEST_URL, (release, error) -> {
             engineRelease = release;
             if (release == null) {
@@ -94,12 +105,77 @@ public final class MainActivity extends Activity {
         });
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (shizukuStatus != null) checkShizuku();
+    }
+
+    private boolean shizukuGranted() {
+        try {
+            return Shizuku.pingBinder()
+                    && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private void checkShizuku() {
+        try {
+            if (!Shizuku.pingBinder()) {
+                shizukuStatus.setText("Shizuku is not running. Start Shizuku first.");
+                shizukuButton.setText("Download Shizuku");
+                shizukuButton.setEnabled(true);
+                continueButton.setEnabled(false);
+                return;
+            }
+            if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
+                shizukuStatus.setText("Shizuku permission granted");
+                shizukuButton.setText("Shizuku ready");
+                shizukuButton.setEnabled(false);
+                continueButton.setEnabled(true);
+            } else {
+                shizukuStatus.setText("Shizuku is running, but AutoKill permission is not granted.");
+                shizukuButton.setText("Grant Shizuku permission");
+                shizukuButton.setEnabled(true);
+                continueButton.setEnabled(false);
+            }
+        } catch (Throwable e) {
+            shizukuStatus.setText("Shizuku app is not installed.");
+            shizukuButton.setText("Download Shizuku");
+            shizukuButton.setEnabled(true);
+            continueButton.setEnabled(false);
+        }
+    }
+
+    private void handleShizukuAction() {
+        try {
+            if (!Shizuku.pingBinder()) {
+                EngineInstaller.fetchLatestGithubApk(
+                        "https://api.github.com/repos/RikkaApps/Shizuku/releases/latest",
+                        (release, error) -> {
+                            if (release == null) {
+                                Toast.makeText(this, "Shizuku download unavailable: " + error,
+                                        Toast.LENGTH_LONG).show();
+                                return;
+                            }
+                            EngineInstaller.download(this, release);
+                            Toast.makeText(this, "Shizuku download started",
+                                    Toast.LENGTH_LONG).show();
+                        });
+                return;
+            }
+            Shizuku.requestPermission(SHIZUKU_REQUEST_CODE);
+            shizukuStatus.setText("Waiting for Shizuku permission…");
+        } catch (Throwable e) {
+            Toast.makeText(this, "Shizuku permission error: " + e.getMessage(),
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+
     private void openEngineRelease() {
-        // Until the signed companion manifest is published, direct the user to
-        // the project's release page instead of silently downloading an unknown APK.
-        openUrl("https://github.com/Rahat0098/AutoKill/releases");
         Toast.makeText(this,
-                "The signed AutoKill browser-engine release will appear here.",
+                "The signed AutoKill browser engine has not been published yet.",
                 Toast.LENGTH_LONG).show();
     }
 

@@ -94,6 +94,48 @@ final class EngineInstaller {
         });
     }
 
+    static void fetchLatestGithubApk(String endpoint, Callback callback) {
+        IO.execute(() -> {
+            Release release = null;
+            String error = null;
+            HttpURLConnection c = null;
+            try {
+                if (!endpoint.startsWith("https://")) throw new Exception("release API must use HTTPS");
+                c = (HttpURLConnection) new URL(endpoint).openConnection();
+                c.setConnectTimeout(10000);
+                c.setReadTimeout(15000);
+                c.setRequestProperty("Accept", "application/vnd.github+json");
+                c.setRequestProperty("User-Agent", "AutoKill");
+                if (c.getResponseCode() != 200) throw new Exception("release API HTTP " + c.getResponseCode());
+                StringBuilder body = new StringBuilder();
+                try (BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream()))) {
+                    String line;
+                    while ((line = r.readLine()) != null) body.append(line);
+                }
+                JSONArray assets = new JSONObject(body.toString()).optJSONArray("assets");
+                if (assets == null) throw new Exception("release has no APK asset");
+                for (int i = 0; i < assets.length(); i++) {
+                    JSONObject item = assets.getJSONObject(i);
+                    String name = item.optString("name").toLowerCase(Locale.US);
+                    String url = item.optString("browser_download_url");
+                    if (name.endsWith(".apk") && url.startsWith("https://")) {
+                        release = new Release(item.optString("name"), url, "", item.optLong("size", -1));
+                        break;
+                    }
+                }
+                if (release == null) throw new Exception("release has no APK asset");
+            } catch (Exception e) {
+                error = e.getMessage() == null ? "release unavailable" : e.getMessage();
+            } finally {
+                if (c != null) c.disconnect();
+            }
+            Release result = release;
+            String failure = error;
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(
+                    () -> callback.done(result, failure));
+        });
+    }
+
     static long download(Context context, Release release) {
         if (release == null || !release.url.startsWith("https://")) {
             throw new IllegalArgumentException("invalid engine release");
