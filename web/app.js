@@ -223,7 +223,7 @@ function render(){
   decorateChips(m); // status chips get their Lucide glyph
 }
 function vGate(m){
-  m.innerHTML = `<header class="top"><div><h2>Welcome to AutoPilot</h2><div class="muted">Set up background automation</div></div></header>
+  m.innerHTML = `<header class="top"><div><h2>Welcome to AutoKill</h2><div class="muted">Set up background automation</div></div></header>
   <div class="section"><div class="section-head"><div class="ic">${LI('shield-check',20)}</div><div><h3>Permissions Checklist</h3><p>Everything this device needs before running</p></div></div>
     <div class="section-body"><div class="toggle-group" style="margin-top:8px">
       <div class="toggle"><div><b>${WPI(14)} VPN permission</b><div class="muted">Required for the L3 tunnel</div></div><button class="btn secondary" data-act="grant-vpn">${S.vpn.granted?'Granted '+CHK(14):'Tap to authorize L3 VPN'}</button></div>

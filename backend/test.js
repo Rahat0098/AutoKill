@@ -57,7 +57,7 @@ function assert(cond, msg){ if(!cond){ console.error('FAIL:', msg); process.exit
       assert(/documentation examples/.test(txt.body.text||''), 'chromium page text');
       await j('/v1/chromium/close',{method:'POST',body:JSON.stringify({pageId:opened.body.pageId})});
     } else console.log('skip: chromium binary not available');
-    const html = await (await fetch(base+'/')).text(); assert(html.includes('AutoPilot'), 'web index served');
+    const html = await (await fetch(base+'/')).text(); assert(html.includes('AutoKill'), 'web index served');
     const js = await (await fetch(base+'/app.js')).text(); assert(js.includes('WORKFLOW_ACTIONS'), 'web app.js served');
   } finally { srv.kill(); }
   console.log(process.exitCode? 'TESTS FAILED':'ALL TESTS PASSED');

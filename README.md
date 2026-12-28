@@ -1,4 +1,4 @@
-# AutoPilot clone
+# AutoKill
 
 Multi-tab browser automation app: a vanilla-JS web UI plus a Node backend that drives real
 Chromium over raw CDP (one isolated `BrowserContext` per tab, optional per-tab SOCKS5/HTTP
