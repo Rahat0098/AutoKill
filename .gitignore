@@ -9,6 +9,7 @@ core
 android/.gradle/
 android/local.properties
 android/**/build/
+android/app/src/main/assets/web/
 *.apk
 *.aab
 *.keystore
