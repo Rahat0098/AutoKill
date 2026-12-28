@@ -1,13 +1,10 @@
 package com.autokill.app;
 
 import android.app.Activity;
-import android.app.DownloadManager;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
-import android.os.Environment;
-import android.view.View;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -27,6 +24,9 @@ public final class MainActivity extends Activity {
     private static final String ENGINE_MANIFEST_URL =
             "https://raw.githubusercontent.com/Rahat0098/AutoKill/main/engine/manifest.json";
     private WebView web;
+    private EngineInstaller.Release engineRelease;
+    private TextView engineStatus;
+    private Button engineButton;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -54,15 +54,18 @@ public final class MainActivity extends Activity {
         root.addView(text(
                 "AutoKill is lightweight. The browser engine is downloaded separately and is not bundled in this APK.",
                 14));
+        engineStatus = text("Checking latest signed engine release…", 14);
+        root.addView(engineStatus);
         root.addView(text("1. AutoKill Android Browser Engine — Required\n"
                 + "2. Shizuku — Required for advanced access\n"
                 + "3. Proxy credentials — Optional\n\n"
                 + "Total size: calculated from the latest signed release", 15));
 
-        Button download = new Button(this);
-        download.setText("Download browser engine");
-        download.setOnClickListener(v -> openEngineRelease());
-        root.addView(download);
+        engineButton = new Button(this);
+        engineButton.setText("Checking engine release…");
+        engineButton.setEnabled(false);
+        engineButton.setOnClickListener(v -> downloadEngine());
+        root.addView(engineButton);
 
         Button shizuku = new Button(this);
         shizuku.setText("Get Shizuku");
@@ -75,6 +78,20 @@ public final class MainActivity extends Activity {
         continueButton.setOnClickListener(v -> openSharedUi());
         root.addView(continueButton);
         setContentView(root);
+        EngineInstaller.fetch(ENGINE_MANIFEST_URL, (release, error) -> {
+            engineRelease = release;
+            if (release == null) {
+                engineStatus.setText("Engine release unavailable: " + error);
+                engineButton.setText("Open engine releases");
+                engineButton.setEnabled(true);
+                engineButton.setOnClickListener(v -> openEngineRelease());
+            } else {
+                engineStatus.setText("Latest engine: " + release.version
+                        + " · " + release.sizeText());
+                engineButton.setText("Download browser engine (" + release.sizeText() + ")");
+                engineButton.setEnabled(true);
+            }
+        });
     }
 
     private void openEngineRelease() {
@@ -84,6 +101,21 @@ public final class MainActivity extends Activity {
         Toast.makeText(this,
                 "The signed AutoKill browser-engine release will appear here.",
                 Toast.LENGTH_LONG).show();
+    }
+
+    private void downloadEngine() {
+        if (engineRelease == null) {
+            openEngineRelease();
+            return;
+        }
+        try {
+            EngineInstaller.download(this, engineRelease);
+            Toast.makeText(this, "Download started. Verify the release before installing.",
+                    Toast.LENGTH_LONG).show();
+        } catch (Exception e) {
+            Toast.makeText(this, "Engine download failed: " + e.getMessage(),
+                    Toast.LENGTH_LONG).show();
+        }
     }
 
     private void openUrl(String value) {
