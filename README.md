@@ -70,6 +70,10 @@ They use **test-only dummy credentials**; no real proxy logins are stored in thi
   before refresh), and `URL Killer` (Main URL + stay timer; no refresh/scroll timers — scored
   path discovery, ad/overlay blocking, countdown/meta-refresh handling, `window.open` capture,
   download buttons and stuck-recovery direct jump to Main URL, then restart chain).
+- **Proxy controls**: automation exposes only `Per-tab proxy` and `Rotate proxy on`. Rotation is
+  opt-in and replaces flagged tabs together after 60% of active tabs are detected; each tab's
+  proxy timezone is applied inside its isolated browser context (CDP timezone override plus
+  pre-document `Date`/`Intl`/locale alignment), without changing the phone's global timezone.
 - **Stale state is sanitized on load.** `RUNNING`/`PAUSED` sessions become `STOPPED`, stale
   `LOADING` tabs become `IDLE`, runtime flags and timers are cleared.
 - **UI conventions.** English strings only, no visible "Chromium" wording, Lucide SVG icons

@@ -48,12 +48,12 @@ function seed(){
     vpn:{mode:'Auto',country:'NL',status:'Off',maxLatencyMs:300,autoFailover:true,autoConnect:true,server:null,customWg:''},
     sessions:[
       {id:uid(),userId:'demo',url:'https://example.com',extraUrls:[],status:'STOPPED',createdAt:t-86400e3,updatedAt:t-86400e3,lastHeartbeat:t-86400e3,
-       config:{tabCount:2,refreshSec:30,scrollSec:10,browserMode:'MOBILE',desktopMode:false,randomizeIntervals:false,enableSpoofing:false,enableProxy:false,autoClick:true,autoPauseLowMemory:true,customJs:'',customJsAutoReload:false,workflow:[{id:uid(),action:'SMART_SCROLL',target:'',value:'600',optional:false}]},
+        config:{tabCount:2,refreshSec:30,scrollSec:10,browserMode:'MOBILE',desktopMode:false,randomizeIntervals:false,enableSpoofing:false,enableProxy:false,rotateProxy:false,autoClick:true,autoPauseLowMemory:true,customJs:'',customJsAutoReload:false,workflow:[{id:uid(),action:'SMART_SCROLL',target:'',value:'600',optional:false}]},
        tabs:[],logs:[{ts:t-86400e3,label:'Info',message:'Session created'}]},
     ],
     schedules:[
       {id:uid(),url:'https://example.com',extraUrls:[],tabCount:1,refreshSec:30,scrollSec:10,hour:9,minute:0,repeat:'Daily',daysOfWeek:[1,2,3,4,5],enabled:true,createdAt:t,lastRunAt:0,
-       workflow:[{id:uid(),action:'DISMISS_POPUPS',target:'',value:'',optional:false}],browserMode:'MOBILE',autoClick:false,enableProxy:false,enableSpoofing:false,customJs:'',randomizeIntervals:false},
+        workflow:[{id:uid(),action:'DISMISS_POPUPS',target:'',value:'',optional:false}],browserMode:'MOBILE',autoClick:false,enableProxy:false,rotateProxy:false,enableSpoofing:false,customJs:'',randomizeIntervals:false},
     ],
     servers:SAMPLE_GATEWAYS, proxies:SAMPLE_PROXIES,
     profiles:[{id:'default',name:'QA-Profile-01',status:'running'}], activeProfileId:'default', profileProxies:{}, tests:[],
@@ -288,7 +288,7 @@ function stepRow(st,i){
 }
 function vEditor(m){
   const s = editing?.id ? S.sessions.find(x=>x.id===editing.id) : null;
-  const c = s?.config || {tabCount:S.settings.defaultTabs,refreshSec:S.settings.defaultRefreshSec||30,scrollSec:S.settings.defaultScrollSec||10,mode:editorMode,mainUrl:'',staySec:10,browserMode:'MOBILE',desktopMode:false,randomizeIntervals:false,enableSpoofing:false,enableProxy:false,autoClick:true,autoPauseLowMemory:true,customJs:'',customJsAutoReload:false};
+  const c = s?.config || {tabCount:S.settings.defaultTabs,refreshSec:S.settings.defaultRefreshSec||30,scrollSec:S.settings.defaultScrollSec||10,mode:editorMode,mainUrl:'',staySec:10,browserMode:'MOBILE',desktopMode:false,randomizeIntervals:false,enableSpoofing:false,enableProxy:false,rotateProxy:false,autoClick:true,autoPauseLowMemory:true,customJs:'',customJsAutoReload:false};
   const mode = c.mode||'Manual step';
   m.innerHTML = `<header class="top"><button class="icon-btn" data-act="goto" data-to="home" aria-label="Back to Home"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevron-left" style="vertical-align:-3px" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button><h2>${s?'Edit Automation':'New Automation'}</h2><span></span></header>
   <div class="section"><div class="section-head"><div class="ic"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-earth" aria-hidden="true"><path d="M21.54 15H17a2 2 0 0 0-2 2v4.54"/><path d="M7 3.34V5a3 3 0 0 0 3 3 2 2 0 0 1 2 2c0 1.1.9 2 2 2a2 2 0 0 0 2-2c0-1.1.9-2 2-2h3.17"/><path d="M11 21.95V18a2 2 0 0 0-2-2 2 2 0 0 1-2-2v-1a2 2 0 0 0-2-2H2.05"/><circle cx="12" cy="12" r="10"/></svg></div><div><h3>Target</h3><p>Where the automation runs</p></div></div>
@@ -316,9 +316,9 @@ function vEditor(m){
     </div></div>
   <div class="section"><div class="section-head"><div class="ic"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chart-network preview-icon"><path d="m13.11 7.664 1.78 2.672"/><path d="m14.162 12.788-3.324 1.424"/><path d="m20 4-6.06 1.515"/><path d="M3 3v16a2 2 0 0 0 2 2h16"/><circle cx="12" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="9" cy="15" r="2"/></svg></div><div><h3>Behaviour</h3><p>Optional automation features</p></div></div>
     <div class="section-body"><div class="toggle-group">
-    ${[['enableSpoofing','Device Spoofing'],['enableProxy','Proxy on'],['autoPauseLowMemory','Low-Memory Pause']].map(([k,l])=>`<div class="toggle"><span>${l}</span><input type="checkbox" id="f-${k}" ${c[k]?'checked':''}></div>`).join('')}
+    ${[['enableSpoofing','Device Spoofing'],['enableProxy','Per-tab proxy'],['rotateProxy','Rotate proxy on'],['autoPauseLowMemory','Low-Memory Pause']].map(([k,l])=>`<div class="toggle"><span>${l}</span><input type="checkbox" id="f-${k}" ${c[k]?'checked':''}></div>`).join('')}
     <p class="muted" style="margin-top:8px">Each tab gets its own device &amp; proxy.</p>
-    ${learnMore('<p><b>Device Spoofing:</b> Tab 1 = Pixel 7, Tab 2 = Galaxy S24, Tab 3 = Nothing Phone (2), Tab 4 = iPhone 15 Pro… (30 mobile + 3 desktop profiles — see Devices).</p><p><b>Proxy on:</b> saved proxies (Proxy Vault) are verified first — Tab 1 gets Proxy 1, Tab 2 gets Proxy 2… (different IP per tab). Public lists are fallback only.</p><p><b>Low-Memory Pause:</b> if the device hangs or a tab stays stuck too long, the automation pauses automatically.</p>','Learn more…')}
+    ${learnMore('<p><b>Device Spoofing:</b> Tab 1 = Pixel 7, Tab 2 = Galaxy S24, Tab 3 = Nothing Phone (2), Tab 4 = iPhone 15 Pro… (30 mobile + 3 desktop profiles — see Devices).</p><p><b>Per-tab proxy:</b> each tab receives its own verified proxy and exit IP.</p><p><b>Rotate proxy on:</b> when proxy detection reaches the configured threshold, the detected proxy is closed and replaced with a clean proxy.</p><p><b>Low-Memory Pause:</b> if the device hangs or a tab stays stuck too long, the automation pauses automatically.</p>','Learn more…')}
     </div></div></div>
   <div class="section"><div class="section-head"><div class="ic">&lt;/&gt;</div><div><h3>Custom JS</h3><p>Run your own scripts</p></div></div>
     <div class="section-body">
@@ -567,8 +567,8 @@ function vSchedules(m){
       <label>Browser mode</label><select id="sc-mode"><option>MOBILE</option><option>DESKTOP</option></select>
       <div class="toggle-group" style="margin-top:12px">
         <div class="toggle"><span>Device spoofing (different device per tab)</span><input type="checkbox" id="sc-spoof"></div>
-        <div class="toggle"><span>Per-tab SOCKS5 proxy (different IP per tab)</span><input type="checkbox" id="sc-proxy"></div>
-        <div class="toggle"><span>Smart auto-click</span><input type="checkbox" id="sc-autoclick" checked></div>
+        <div class="toggle"><span>Per-tab proxy</span><input type="checkbox" id="sc-proxy"></div>
+        <div class="toggle"><span>Rotate proxy on</span><input type="checkbox" id="sc-rotate-proxy"></div>
       </div>
       <label>Workflow mode</label><select id="sc-preset">${WORKFLOW_MODES.map(m=>`<option value="${esc(m)}"${m==='Manual step'?' selected':''}>${esc(m)}</option>`).join('')}</select>
       <label>Main URL (URL Killer only)</label><input id="sc-mainurl" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://the-real-site.com/page">
@@ -2070,7 +2070,7 @@ document.addEventListener('click', async e=>{
         mode,mainUrl,staySec:+$('#f-staysec')?.value||10,
         ukAdblock:$('#f-uk-adblock')?.checked??true,ukPopups:$('#f-uk-popups')?.checked??true,ukDownloads:$('#f-uk-downloads')?.checked??true,ukStuckSec:+$('#f-uk-stuck')?.value||20,
         browserMode:$('#f-mode').value,desktopMode:$('#f-mode').value==='DESKTOP',
-         enableSpoofing:$('#f-enableSpoofing')?.checked??false,enableProxy:$('#f-enableProxy')?.checked??false,autoClick:false,
+         enableSpoofing:$('#f-enableSpoofing')?.checked??false,enableProxy:$('#f-enableProxy')?.checked??false,rotateProxy:$('#f-rotateProxy')?.checked??false,autoClick:false,
          randomizeIntervals:false,autoPauseLowMemory:$('#f-autoPauseLowMemory')?.checked??false,
         customJs:$('#f-customjs').value,customJsAutoReload:$('#f-customjsauto').checked,workflow:editorSteps};
       const extra=[]; // single target URL only
@@ -2213,7 +2213,7 @@ document.addEventListener('click', async e=>{
         tabCount:Math.max(1,parseInt($('#sc-tabs')?.textContent||'1',10)),runMinutes:Math.max(0,parseInt($('#sc-duration')?.value||'0',10)),
         refreshSec:+$('#sc-refresh')?.value||30,scrollSec:+$('#sc-scroll')?.value||10,
         hour:h,minute:mi,repeat:$('#sc-repeat').value,daysOfWeek:[1,2,3,4,5],enabled:true,createdAt:now(),lastRunAt:0,workflow:wf,
-        browserMode:$('#sc-mode')?.value||'MOBILE',autoClick:!!$('#sc-autoclick')?.checked,enableProxy:!!$('#sc-proxy')?.checked,enableSpoofing:!!$('#sc-spoof')?.checked,
+        browserMode:$('#sc-mode')?.value||'MOBILE',autoClick:false,enableProxy:!!$('#sc-proxy')?.checked,rotateProxy:!!$('#sc-rotate-proxy')?.checked,enableSpoofing:!!$('#sc-spoof')?.checked,
         randomizeIntervals:false,customJs:''});
       save(); toast('Schedule created'); render(); break; }
     case 'toggle-schedule': { const sc=S.schedules.find(x=>x.id===id); sc.enabled=!sc.enabled; save(); render(); break; }
@@ -2517,6 +2517,25 @@ async function handleTabProxyDetected(s,t,info){
   const snip=String(info.snippet||'').replace(/\s+/g,' ').trim().slice(0,90);
   if(first) log(s,'Proxy',`⛔ Tab ${t.tabIndex+1}: proxy ${t.proxyHost||((t.proxy.host||'')+':'+t.proxy.port)} flagged on this site${snip?` ("${snip}")`:''}`);
   if(p&&first) log(s,'Proxy',`Vault: ${p.name||p.host} marked ${p.detectState==='blocked'?'BLOCKED':'DETECTED'} for ${urlHost(url)}`);
+  // Rotation is opt-in. When enabled, wait until 60% of the tabs are flagged,
+  // then replace all flagged tabs in one batch instead of rotating on the first
+  // isolated detection.
+  const flagged=(s.tabs||[]).filter(x=>x.proxyBlocked).length;
+  const threshold=Math.max(1,Math.ceil((s.tabs?.length||1)*0.6));
+  if(s.config?.rotateProxy && flagged>=threshold && !s._rotatingProxyBatch){
+    s._rotatingProxyBatch=true;
+    try{
+      for(const tab of (s.tabs||[]).filter(x=>x.proxyBlocked && x.proxy)){
+        await handleTabProxyDetected(s,tab,info);
+      }
+    } finally { s._rotatingProxyBatch=false; }
+    return;
+  }
+  if(!s.config?.rotateProxy) {
+    save();
+    if(view==='monitor'||(view==='tabdetail'&&!isFsOpen())) render();
+    return;
+  }
   // Auto-failover: switch this tab to a clean IP so automation is not left on a
   // flagged proxy. Every proxy is tried once; flagged ones are remembered.
   if(s.status==='RUNNING' && !s._stopReq && t.chrPageId){
