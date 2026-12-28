@@ -43,7 +43,7 @@ let S;
 function seed(){
   const t = now();
   return {
-    onboarding_complete:false, user:null,
+    onboarding_complete:false, user:{uid:'local-device',name:'Local User',email:''},
     settings:{theme:'dark',defaultTabs:2,defaultRefreshSec:30,defaultScrollSec:10,notifications:true},
     vpn:{mode:'Auto',country:'NL',status:'Off',maxLatencyMs:300,autoFailover:true,autoConnect:true,server:null,customWg:''},
     sessions:[
@@ -63,6 +63,7 @@ let _saveT=null;
 function saveSoon(){ if(_saveT) return; _saveT=setTimeout(()=>{_saveT=null; save();},700); } // coalesce engine-tick writes
 function save(){ try{ const copy={...S,sessions:S.sessions.map(s=>({...s,tabs:(s.tabs||[]).map(({html,_schedTimer,_retryTimer,_chrOpening,_chrOpenQueued,_shotBusy,_chrCancel,_chrCallId,...x})=>x)}))}; localStorage.setItem('autopilot_clone_v1', JSON.stringify(copy)); }catch{ /* quota: skip persist */ } }
 function load(){ try{ S = JSON.parse(localStorage.getItem('autopilot_clone_v1')) || seed(); }catch{ S = seed(); }
+  if(!S.user) S.user={uid:'local-device',name:'Local User',email:''};
   if(!S.profiles?.length) S.profiles=[{id:'default',name:'QA-Profile-01',status:'running'}];
   if(!S.activeProfileId) S.activeProfileId='default';
   if(!S.profileProxies) S.profileProxies={};
@@ -217,7 +218,7 @@ function render(){
   bar.classList.toggle('hidden', !shell);
   bar.querySelectorAll('button').forEach(b=>b.classList.toggle('active', b.dataset.nav===view));
   moveNavPill();
-  ({gate:vGate,login:vLogin,home:vHome,profiles:vProfiles,editor:vEditor,monitor:vMonitor,tabdetail:vTabDetail,schedules:vSchedules,tests:vTests,proxies:vProxies,profile:vProfile,devices:vDevices}[view]||vHome)(m);
+  ({gate:vGate,home:vHome,profiles:vProfiles,editor:vEditor,monitor:vMonitor,tabdetail:vTabDetail,schedules:vSchedules,tests:vTests,proxies:vProxies,profile:vProfile,devices:vDevices}[view]||vHome)(m);
   if(window.mountSpecularButtons) mountSpecularButtons(m); // glass light effect on action buttons
   decorateChips(m); // status chips get their Lucide glyph
 }
@@ -230,20 +231,8 @@ function vGate(m){
       <div class="toggle"><div><b>${LI('bell',14)} Notifications</b><div class="muted">Session &amp; proxy alerts</div></div><input type="checkbox" data-set="notifications" ${S.settings.notifications?'checked':''}></div>
       <div class="toggle"><div><b>${LI('zap',14)} Root / Shizuku</b><div class="muted">Not available in web prototype — native build uses Shizuku v13.6.0 / root. Spoofing skipped: neither Root nor Shizuku active.</div></div><span class="chip amber">Native only</span></div>
     </div>
-    <button class="btn full" data-act="onboard-done">Continue</button>
-    <p class="muted" style="text-align:center">Google Auth only · Saved on device</p></div></div>`;
-}
-function vLogin(m, err=''){
-  m.innerHTML = `<div style="text-align:center;margin-top:8vh"><div class="splash-logo" style="margin:auto">${LI('plane',28)}</div><h2>Welcome to AutoPilot</h2><p class="muted">Continue with Google</p></div>
-  ${err?`<div class="card"><span class="chip red">${esc(err)}</span></div>`:''}
-  <div class="section"><div class="section-head"><div class="ic">${LI('user',20)}</div><div><h3>Sign In</h3><p>Google Auth only · Saved on device</p></div></div>
-    <div class="section-body">
-      <label>Display name</label><input id="li-name" value="Demo User">
-      <label>Email</label><input id="li-email" value="demo.user@example.com">
-      <button class="btn full" data-act="google-signin">Continue with Google</button>
-      <button class="btn secondary full" data-act="browser-signin">Use Browser Sign-In</button>
-      <p class="muted">Prototype: creates a local account (backend verifies when reachable).</p>
-    </div></div>`;
+     <button class="btn full" data-act="onboard-done">Continue</button>
+     <p class="muted" style="text-align:center">No account or email sign-in required · Saved on device</p></div></div>`;
 }
 function vHome(m){
   const active = S.sessions.filter(s=>s.status==='RUNNING').length;
@@ -710,8 +699,8 @@ function vProfile(m){
     </div></div>
   <div class="section"><div class="section-head"><div class="ic"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-loader preview-icon"><path d="M12 2v4"/><path d="m16.2 7.8 2.9-2.9"/><path d="M18 12h4"/><path d="m16.2 16.2 2.9 2.9"/><path d="M12 18v4"/><path d="m4.9 19.1 2.9-2.9"/><path d="M2 12h4"/><path d="m4.9 4.9 2.9 2.9"/></svg></div><div><h3>Diagnostics</h3><p>Live self-test — backend, fetch, iframe automation, devices, proxy</p></div></div>
     <div class="section-body"><button class="btn secondary full" data-act="selftest">${LI('play',14)} Run Self-Test (all functions)</button><div id="selftest-result" style="margin-top:10px"></div></div></div>
-  <div class="section danger"><div class="section-head"><div class="ic"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-square-arrow-right-exit preview-icon"><path d="M11 12h10"/><path d="m17 16 4-4-4-4"/><path d="M21 6.33V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-1.33"/></svg></div><div><h3>Sign Out</h3><p>Stops any active automation first</p></div></div>
-    <div class="section-body"><button class="btn danger full" data-act="sign-out">Sign Out</button></div></div>`;
+  <div class="section"><div class="section-head"><div class="ic">${LI('user',20)}</div><div><h3>Local profile</h3><p>No online account required</p></div></div>
+    <div class="section-body"><p class="muted" style="margin:0">Your sessions and settings stay on this device. There is no Google or email sign-in.</p></div></div>`;
 }
 
 /* ---------------- real per-tab automation engine ----------------
@@ -2041,14 +2030,7 @@ document.addEventListener('click', async e=>{
   switch(act){
     case 'grant-vpn': S.vpn.granted=true; save(); toast('VPN permission granted'); render(); break;
     case 'grant-batt': S.vpn.battery=true; save(); toast('Battery exemption granted'); render(); break;
-    case 'onboard-done': S.onboarding_complete=true; save(); view='login'; render(); break;
-    case 'google-signin': case 'browser-signin': {
-      el.disabled=true; el.textContent= act==='google-signin'?'Signing in…':'Signing in via Google web auth…';
-      const name=$('#li-name').value||'Demo User', email=$('#li-email').value||'demo.user@example.com';
-      const r=await api('/v1/auth/google',{method:'POST',body:JSON.stringify({idToken:'dev-token',name,email})});
-      S.user = r?.user || {uid:'u_demo',name,email,photoUrl:''};
-      if(r?.token) localStorage.setItem('autopilot_clone_token',r.token);
-      save(); view='home'; show(); toast('Signed in as '+S.user.name); break; }
+    case 'onboard-done': S.onboarding_complete=true; S.user=S.user||{uid:'local-device',name:'Local User',email:''}; save(); view='home'; render(); break;
     case 'goto': view=(el.dataset.to==='sessions')?'home':el.dataset.to; render(); window.scrollTo(0,0); break;
     case 'goto-monitor': view='monitor'; render(); break;
     case 'new-session': editing=null; editorMode='Manual step'; editorMainUrl=''; editorSteps=[]; view='editor'; render(); break;
@@ -2466,7 +2448,7 @@ document.addEventListener('click', async e=>{
     case 'clear-history': { const s=S.sessions.find(x=>x.id===monitorId); const tb=s?.tabs.find(x=>x.tabId===activeTabId)||s?.tabs[0];
       if(tb){ tb.history=[tb.url]; tb.histIdx=0; save(); render(); } break; }
     case 'fs-tab': activeTabId=id; openFullscreen(id); break;
-    case 'sign-out': if(confirm('Stop active automation and sign out?')){ Object.values(timers).forEach(clearInterval); S.sessions.forEach(s=>{if(s.status==='RUNNING')s.status='STOPPED';}); S.user=null; save(); view='login'; render(); } break;
+    case 'sign-out': if(confirm('Stop active automation and clear the local profile?')){ Object.values(timers).forEach(clearInterval); S.sessions.forEach(s=>{if(s.status==='RUNNING')s.status='STOPPED';}); S.user={uid:'local-device',name:'Local User',email:''}; save(); view='home'; render(); } break;
   }
 });
 document.querySelectorAll('#tabbar button').forEach(b=>b.addEventListener('click',()=>{view=b.dataset.nav; render(); window.scrollTo(0,0);}));
@@ -2829,7 +2811,7 @@ function boot(){
   document.body.classList.toggle('dark', S.settings.theme==='dark');
   setTimeout(()=>{
     $('#splash').classList.add('hidden'); $('#app').classList.remove('hidden');
-    view = !S.onboarding_complete ? 'gate' : !S.user ? 'login' : 'home';
+  view = !S.onboarding_complete ? 'gate' : 'home';
     // deep links: #proxies, #schedules, #tests, #profiles, #profile, #home (old #sessions goes Home)
     const applyHash=()=>{ const raw=(location.hash||'').replace(/^#/,''); const h=raw==='sessions'?'home':raw; if(['home','schedules','proxies','tests','profiles','profile','devices'].includes(h)){ view=h; render(); window.scrollTo(0,0); } };
     applyHash(); window.addEventListener('hashchange', applyHash);

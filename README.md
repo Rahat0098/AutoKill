@@ -52,6 +52,9 @@ python3 tests/ui_check_icon_test.py
 
 They use **test-only dummy credentials**; no real proxy logins are stored in this repo.
 
+The web clone uses a local device profile and does not require Google or email sign-in.
+The native APK dependency plan is documented in [`docs/APK-DEPENDENCIES.md`](docs/APK-DEPENDENCIES.md).
+
 ## Behaviour that must not regress
 
 - **Refresh always re-opens the configured target URL.** Each tab keeps a fixed `targetUrl`
