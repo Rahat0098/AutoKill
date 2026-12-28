@@ -5,6 +5,7 @@
 'use strict';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const learnMore = (html,label='Learn more…') => `<details class="learn-more"><summary>${esc(label)}</summary><div class="learn-more-body">${html}</div></details>`;
 const uid = () => Math.random().toString(36).slice(2,10) + Date.now().toString(36);
 const now = () => Date.now();
 
@@ -16,21 +17,12 @@ const WORKFLOW_ACTIONS = [
   ['WAIT_TIME','Wait',0,1,'','Seconds (e.g. 5)'],
   ['WAIT_SELECTOR','Wait Element',1,0,'#id, .btn, or text:Accept',''],
   ['SMART_SCROLL','Scroll Page',0,1,'','Pixels (450), 50%, top, or bottom'],
-  ['AUTO_CLICK','Smart Auto-Click',0,0,'',''],
   ['DISMISS_POPUPS','Dismiss Popups',0,0,'',''],
   ['EXTRACT_TEXT','Extract Text',1,0,'CSS, XPath, or h1',''],
   ['RUN_JS','Run JS',0,1,'','JavaScript snippet'],
 ];
-const PRESETS = {
-  'Auto-fill search bar → Submit → Scroll & Auto-Click': [['INPUT_TEXT','input[name=q]','AutoPilot'],['PRESS_ENTER','',''],['SMART_SCROLL','','600'],['AUTO_CLICK','','']],
-  'Dismiss overlays → Read page → Smart Auto-Click → Human dwell': [['DISMISS_POPUPS','',''],['WAIT_TIME','','3'],['AUTO_CLICK','',''],['WAIT_TIME','','5']],
-  'Dismiss popups → Scroll & Read → Smart Auto-Click → Extract': [['DISMISS_POPUPS','',''],['SMART_SCROLL','','450'],['AUTO_CLICK','',''],['EXTRACT_TEXT','h1','']],
-  'Dismiss popups → Walk page → Expand/Next → Dwell': [['DISMISS_POPUPS','',''],['SMART_SCROLL','','50%'],['CLICK','text:Next',''],['WAIT_TIME','','4']],
-  'Extract headings & body summary → Scroll → Wait': [['EXTRACT_TEXT','h1, h2',''],['SMART_SCROLL','','bottom'],['WAIT_TIME','','3']],
-  'Click links & browse': [['AUTO_CLICK','',''],['WAIT_TIME','','2']],
-  'Click, fill & extract': [['CLICK','#submit',''],['INPUT_TEXT','input','test']],
-  'Monitor & Extract': [['WAIT_SELECTOR','main',''],['EXTRACT_TEXT','main','']],
-};
+const WORKFLOW_MODES=['Manual step','AI automation','URL Killer'];
+const STAY_PRESETS=[5,8,10,12,15,20,30,45,60];
 // Timing presets from the reference app (Refresh 30s / Scroll 10s defaults).
 const REFRESH_PRESETS=[10,15,20,30,45,60,90,120];
 const SCROLL_PRESETS=[5,10,15,20,30,45,60];
@@ -52,7 +44,7 @@ function seed(){
   const t = now();
   return {
     onboarding_complete:false, user:null,
-    settings:{theme:'dark',defaultTabs:2,defaultRefreshSec:30,defaultScrollSec:10,preferredProxyCountry:'NL',notifications:true},
+    settings:{theme:'dark',defaultTabs:2,defaultRefreshSec:30,defaultScrollSec:10,notifications:true},
     vpn:{mode:'Auto',country:'NL',status:'Off',maxLatencyMs:300,autoFailover:true,autoConnect:true,server:null,customWg:''},
     sessions:[
       {id:uid(),userId:'demo',url:'https://example.com',extraUrls:[],status:'STOPPED',createdAt:t-86400e3,updatedAt:t-86400e3,lastHeartbeat:t-86400e3,
@@ -107,6 +99,24 @@ function load(){ try{ S = JSON.parse(localStorage.getItem('autopilot_clone_v1'))
   }
   boot(); }
 function toast(m){ const t=$('#toast'); t.textContent=m; t.classList.add('show'); setTimeout(()=>t.classList.remove('show'),2600); }
+function notifStatusText(){
+  if(!S?.settings || S.settings.notifications===false) return 'Alerts are off — no notifications will be sent.';
+  if(typeof Notification==='undefined') return 'In-app alerts on (system notifications unavailable here).';
+  if(Notification.permission==='granted') return 'System + in-app notifications are enabled.';
+  if(Notification.permission==='denied') return 'In-app alerts on — system notifications blocked in browser/site settings.';
+  return 'In-app alerts on — tap Save Settings to allow system notifications.';
+}
+async function requestNotifPermission(){
+  if(typeof Notification==='undefined' || Notification.permission!=='default') return;
+  try{ await Notification.requestPermission(); }catch{}
+  const e=$('#pf-notif-status'); if(e) e.textContent=notifStatusText();
+}
+function notify(title,body){
+  if(!S?.settings || S.settings.notifications===false) return;
+  toast(title+(body?': '+body:''));
+  if(typeof Notification==='undefined' || Notification.permission!=='granted') return;
+  try{ new Notification(title,{body:body||'',tag:'autopilot-clone'}); }catch{}
+}
 async function api(path, opts={}){
   // Works when served by ../backend (same origin). In standalone preview it
   // falls back to built-in sample data, mirroring the same shapes.
@@ -119,7 +129,7 @@ async function api(path, opts={}){
 const statusChip = st => ({RUNNING:'green',PAUSED:'amber',STOPPED:'grey',ERROR:'red',BLOCKED:'red',IDLE:'',FALLBACK:'amber',LOADING:'amber'}[st]||'grey');
 
 /* ---------------- screens ---------------- */
-let view='gate', editing=null, monitorId=null, activeTabId=null, editorSteps=[];
+let view='gate', editing=null, monitorId=null, activeTabId=null, editorSteps=[], editorMode='Manual step', editorMainUrl='';
 function show(){ document.body.classList.toggle('dark', S.settings.theme==='dark'); render(); }
 
 function moveNavPill(){
@@ -155,7 +165,7 @@ const LUCIDE_PATHS={
  'chevron-right':'<path d="m9 18 6-6-6-6"/>',
  'shield-lock':'<path d="M20 9.807V6a1 1 0 0 0-1-1c-2 0-4.49-1.19-6.24-2.72a1.17 1.17 0 0 0-1.52 0C9.5 3.8 7 5 5 5a1 1 0 0 0-1 1v7c0 3.88 2.107 6.254 5 7.796"/><path d="M19 17v-2a2 2 0 0 0-4 0v2"/><rect x="13" y="17" width="8" height="5" rx="1"/>',
  'tv-minimal-play':'<path d="M15.033 9.44a.647.647 0 0 1 0 1.12l-4.065 2.352a.645.645 0 0 1-.968-.56V7.648a.645.645 0 0 1 .967-.56z"/><path d="M7 21h10"/><rect width="20" height="14" x="2" y="3" rx="2"/>',};
-const LI=(name,sz=14)=>`<svg xmlns="http://www.w3.org/2000/svg" width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-${name}" style="vertical-align:-2px" aria-hidden="true">${LUCIDE_PATHS[name]}</svg>`;
+const LI=(name,sz=14)=>`<svg xmlns="http://www.w3.org/2000/svg" width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-${name}" style="vertical-align:-2px" aria-hidden="true">${LUCIDE_PATHS[name]||CHIP_ICONS[name]}</svg>`;
 const scrubChr=(txt)=>String(txt||'').replace(/Chromium\s*/g,'');
 const scrubLabel=(txt)=>String(txt||'').replace(/Chromium/g,'Tab');
 const fmtLive=(txt)=>esc(scrubChr(txt)).replace(/\[vault\]/g, VAULT(12)).replace(/🔒/g, VAULT(12)).replace(/✅/g, CHK(12));
@@ -203,11 +213,11 @@ function decorateChips(root){
 }
 function render(){
   const m = $('#main'), bar = $('#tabbar');
-  const shell = ['home','profiles','tests','schedules','vpn','proxies','profile','devices'].includes(view);
+  const shell = ['home','profiles','tests','schedules','proxies','profile','devices'].includes(view);
   bar.classList.toggle('hidden', !shell);
   bar.querySelectorAll('button').forEach(b=>b.classList.toggle('active', b.dataset.nav===view));
   moveNavPill();
-  ({gate:vGate,login:vLogin,home:vHome,profiles:vProfiles,editor:vEditor,monitor:vMonitor,tabdetail:vTabDetail,schedules:vSchedules,tests:vTests,vpn:vVpn,proxies:vProxies,profile:vProfile,devices:vDevices}[view]||vHome)(m);
+  ({gate:vGate,login:vLogin,home:vHome,profiles:vProfiles,editor:vEditor,monitor:vMonitor,tabdetail:vTabDetail,schedules:vSchedules,tests:vTests,proxies:vProxies,profile:vProfile,devices:vDevices}[view]||vHome)(m);
   if(window.mountSpecularButtons) mountSpecularButtons(m); // glass light effect on action buttons
   decorateChips(m); // status chips get their Lucide glyph
 }
@@ -217,7 +227,7 @@ function vGate(m){
     <div class="section-body"><div class="toggle-group" style="margin-top:8px">
       <div class="toggle"><div><b>${WPI(14)} VPN permission</b><div class="muted">Required for the L3 tunnel</div></div><button class="btn secondary" data-act="grant-vpn">${S.vpn.granted?'Granted '+CHK(14):'Tap to authorize L3 VPN'}</button></div>
       <div class="toggle"><div><b>${LI('battery',14)} Battery exemption</b><div class="muted">Grant permission for non-root background immunity</div></div><button class="btn secondary" data-act="grant-batt">${S.vpn.battery?'Granted '+CHK(14):'Grant'}</button></div>
-      <div class="toggle"><div><b>${LI('bell',14)} Notifications</b><div class="muted">Session / VPN alerts</div></div><input type="checkbox" data-set="notifications" ${S.settings.notifications?'checked':''}></div>
+      <div class="toggle"><div><b>${LI('bell',14)} Notifications</b><div class="muted">Session &amp; proxy alerts</div></div><input type="checkbox" data-set="notifications" ${S.settings.notifications?'checked':''}></div>
       <div class="toggle"><div><b>${LI('zap',14)} Root / Shizuku</b><div class="muted">Not available in web prototype — native build uses Shizuku v13.6.0 / root. Spoofing skipped: neither Root nor Shizuku active.</div></div><span class="chip amber">Native only</span></div>
     </div>
     <button class="btn full" data-act="onboard-done">Continue</button>
@@ -252,10 +262,6 @@ function vHome(m){
     <div class="kv"><span class="muted">QA Tests</span><b>${S.tests.length} run · ${S.tests.filter(t=>t.status==='passed').length} passed</b></div>
     <div class="kv"><span class="muted">Network / Backend</span><b>${window._backendOk?'connected '+CHK(14):'not reachable (preview mode)'}</b></div>
     </div></div>
-  <div class="section"><div class="section-head"><div class="ic"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-waypoints" aria-hidden="true"><path d="m10.586 5.414-5.172 5.172"/><path d="m18.586 13.414-5.172 5.172"/><path d="M6 12h12"/><circle cx="12" cy="20" r="2"/><circle cx="12" cy="4" r="2"/><circle cx="20" cy="12" r="2"/><circle cx="4" cy="12" r="2"/></svg></div><div><h3>VPN Protection</h3><p>Built-in L3 VPN</p></div>
-    <span style="margin-left:auto" class="chip ${S.vpn.status==='Active'?'green':S.vpn.status==='Error'?'red':'grey'}">VPN ${S.vpn.status}${S.vpn.server?` (${esc(S.vpn.mode)} • ${esc(S.vpn.country)})`:''}</span></div>
-    <div class="section-body"><p class="muted" style="margin-top:6px">${S.vpn.status==='Active'?'Tunnel ready — exit traffic is routed through the selected relay.':'Built-in L3 VPN is off. Connect to route this device’s traffic through a relay.'}</p>
-    <div class="btn-row"><button class="btn secondary" data-act="goto" data-to="vpn">${S.vpn.status==='Active'?'Manage VPN':'Connect VPN'}</button></div></div></div>
   <div class="section"><div class="section-head"><div class="ic"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-bot" aria-hidden="true"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg></div><div><h3>Quick Actions</h3><p>Start something new</p></div></div>
     <div class="section-body"><div class="btn-row">
       <button class="btn" data-act="new-session">+ New Automation</button>
@@ -282,13 +288,15 @@ function stepRow(st,i){
 }
 function vEditor(m){
   const s = editing?.id ? S.sessions.find(x=>x.id===editing.id) : null;
-  const c = s?.config || {tabCount:S.settings.defaultTabs,refreshSec:S.settings.defaultRefreshSec||30,scrollSec:S.settings.defaultScrollSec||10,browserMode:'MOBILE',desktopMode:false,randomizeIntervals:false,enableSpoofing:false,enableProxy:false,autoClick:true,autoPauseLowMemory:true,customJs:'',customJsAutoReload:false};
+  const c = s?.config || {tabCount:S.settings.defaultTabs,refreshSec:S.settings.defaultRefreshSec||30,scrollSec:S.settings.defaultScrollSec||10,mode:editorMode,mainUrl:'',staySec:10,browserMode:'MOBILE',desktopMode:false,randomizeIntervals:false,enableSpoofing:false,enableProxy:false,autoClick:true,autoPauseLowMemory:true,customJs:'',customJsAutoReload:false};
+  const mode = c.mode||'Manual step';
   m.innerHTML = `<header class="top"><button class="icon-btn" data-act="goto" data-to="home" aria-label="Back to Home"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevron-left" style="vertical-align:-3px" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button><h2>${s?'Edit Automation':'New Automation'}</h2><span></span></header>
   <div class="section"><div class="section-head"><div class="ic"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-earth" aria-hidden="true"><path d="M21.54 15H17a2 2 0 0 0-2 2v4.54"/><path d="M7 3.34V5a3 3 0 0 0 3 3 2 2 0 0 1 2 2c0 1.1.9 2 2 2a2 2 0 0 0 2-2c0-1.1.9-2 2-2h3.17"/><path d="M11 21.95V18a2 2 0 0 0-2-2 2 2 0 0 1-2-2v-1a2 2 0 0 0-2-2H2.05"/><circle cx="12" cy="12" r="10"/></svg></div><div><h3>Target</h3><p>Where the automation runs</p></div></div>
     <div class="section-body">
       <label>Target URL</label>
       <input id="f-url" inputmode="url" autocomplete="off" spellcheck="false" value="${esc(s?.url||'')}" placeholder="https://example.com">
-      <p class="muted" style="margin-top:6px">One target URL — the site where the automation runs. Every tab opens this same URL (https:// is added automatically if you omit the protocol).</p>
+      <p class="muted" style="margin-top:6px">Every tab opens this same URL.</p>
+      ${learnMore('One target URL — the site where the automation runs. <code>https://</code> is added automatically if you omit the protocol.', 'Learn more…')}
     </div></div>
   <div class="section"><div class="section-head"><div class="ic"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-app-window" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M14 4v4"/><path d="M18 4v4"/><path d="M2 8h20"/></svg></div><div><h3>Tabs &amp; Timing</h3><p>How many tabs, how often they refresh and scroll</p></div></div>
     <div class="section-body">
@@ -303,28 +311,51 @@ function vEditor(m){
         <div><label for="f-scroll">Scroll (s)</label><select id="f-scroll" aria-label="Scroll interval (seconds)" data-gwidth="150">${secSelectHtml(SCROLL_PRESETS,c.scrollSec,10)}</select></div>
       </div>
       <label>Browser Mode</label><select id="f-mode"><option ${c.browserMode==='MOBILE'?'selected':''}>MOBILE</option><option ${c.browserMode==='DESKTOP'?'selected':''}>DESKTOP</option></select>
-      <p class="muted">Alternate Mobile &amp; Desktop across tabs · Android Chrome layout &amp; UA (native)</p>
+      <p class="muted">Alternate Mobile &amp; Desktop across tabs</p>
+      ${learnMore('Android Chrome layout &amp; UA (native) for each mode.', 'Learn more…')}
     </div></div>
-  <div class="section"><div class="section-head"><div class="ic">${LI('settings',20)}</div><div><h3>Behaviour</h3><p>Optional automation features</p></div></div>
+  <div class="section"><div class="section-head"><div class="ic"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chart-network preview-icon"><path d="m13.11 7.664 1.78 2.672"/><path d="m14.162 12.788-3.324 1.424"/><path d="m20 4-6.06 1.515"/><path d="M3 3v16a2 2 0 0 0 2 2h16"/><circle cx="12" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="9" cy="15" r="2"/></svg></div><div><h3>Behaviour</h3><p>Optional automation features</p></div></div>
     <div class="section-body"><div class="toggle-group">
-    ${[['enableSpoofing','Device Spoofing — different device per tab (Pixel / Samsung / Nothing / iPhone…)'],['enableProxy','Per-tab SOCKS5 Proxy — different exit IP per tab'],['autoClick','Smart Auto-Click'],['autoPauseLowMemory','Low-Memory Pause']].map(([k,l])=>`<div class="toggle"><span>${l}</span><input type="checkbox" id="f-${k}" ${c[k]?'checked':''}></div>`).join('')}
-    <p class="muted" style="margin-top:8px">Spoofing ON: Tab 1 = Pixel 7, Tab 2 = Galaxy S24, Tab 3 = Nothing Phone (2), Tab 4 = iPhone 15 Pro, Tab 5 = Xiaomi 14, Tab 6 = OnePlus 12, Tab 7 = Walton… (Device Catalogue: 30 mobile + 3 desktop profiles — see Devices) Proxy ON: your saved proxies (Network → My Proxies) are verified first — Tab 1 gets Proxy 1, Tab 2 gets Proxy 2… (different IP per tab). Public lists are fallback only.</p>
+    ${[['enableSpoofing','Device Spoofing'],['enableProxy','Proxy on'],['autoPauseLowMemory','Low-Memory Pause']].map(([k,l])=>`<div class="toggle"><span>${l}</span><input type="checkbox" id="f-${k}" ${c[k]?'checked':''}></div>`).join('')}
+    <p class="muted" style="margin-top:8px">Each tab gets its own device &amp; proxy.</p>
+    ${learnMore('<p><b>Device Spoofing:</b> Tab 1 = Pixel 7, Tab 2 = Galaxy S24, Tab 3 = Nothing Phone (2), Tab 4 = iPhone 15 Pro… (30 mobile + 3 desktop profiles — see Devices).</p><p><b>Proxy on:</b> saved proxies (Proxy Vault) are verified first — Tab 1 gets Proxy 1, Tab 2 gets Proxy 2… (different IP per tab). Public lists are fallback only.</p><p><b>Low-Memory Pause:</b> if the device hangs or a tab stays stuck too long, the automation pauses automatically.</p>','Learn more…')}
     </div></div></div>
-  <div class="section"><div class="section-head"><div class="ic">&lt;/&gt;</div><div><h3>Custom JS</h3><p>Runs inside the page (native WebView / simulated here)</p></div></div>
+  <div class="section"><div class="section-head"><div class="ic">&lt;/&gt;</div><div><h3>Custom JS</h3><p>Run your own scripts</p></div></div>
     <div class="section-body">
       <textarea id="f-customjs" rows="3" placeholder="// JavaScript snippet">${esc(c.customJs)}</textarea>
       <div class="toggle-group" style="margin-top:10px"><div class="toggle"><span>Custom JS auto-reload</span><input type="checkbox" id="f-customjsauto" ${c.customJsAutoReload?'checked':''}></div></div>
-      <p class="muted">Keep OFF if script manages DOM or timers</p>
+      ${learnMore('Scripts run inside the page context (WebView/Chromium). Use auto-reload to re-run on every tick. Keep OFF if your script manages its own timers or persistent DOM elements.', 'Learn more…')}
     </div></div>
-  <div class="section"><div class="section-head"><div class="ic">${LI('link',20)}</div><div><h3>Workflow</h3><p>Steps run in order on every tab</p></div></div>
+  <div class="section"><div class="section-head"><div class="ic">${LI('link',20)}</div><div><h3>Workflow</h3><p>Choose how every tab behaves</p></div></div>
     <div class="section-body">
-      <label>Preset</label><select id="f-preset"><option value="">— pick a preset —</option>${Object.keys(PRESETS).map(p=>`<option>${esc(p)}</option>`).join('')}</select>
+      <label>Mode</label><select id="f-preset">${WORKFLOW_MODES.map(m=>`<option value="${esc(m)}"${m===mode?' selected':''}>${esc(m)}</option>`).join('')}</select>
+      ${mode==='Manual step'?`
       <div class="subhead">Steps</div>
-      <div id="steps">${editorSteps.map(stepRow).join('') || '<p class="muted">No steps — pick a preset or tap Add Step.</p>'}</div>
-      <div class="btn-row"><button class="btn secondary" data-act="step-add">+ Add Step</button></div>
+      <div id="steps">${editorSteps.map(stepRow).join('') || '<p class="muted">No built-in steps — tap + Add Step to build your own sequence.</p>'}</div>
+      <div class="btn-row"><button class="btn secondary" data-act="step-add">+ Add Step</button></div>`
+      :mode==='AI automation'?`
+      <p class="muted">Human-like browsing & automatic ad handling.</p>
+      ${learnMore('Scans the page, closes pop-up ads, scrolls/waits naturally, and clicks download buttons. ~8s before refresh, it clicks any visible ad to simulate genuine interest.', 'Learn more…')}`
+      :`
+      <label>Main URL (the real destination)</label>
+      <input id="f-mainurl" inputmode="url" autocomplete="off" spellcheck="false" value="${esc(editorMainUrl||c.mainUrl||'')}" placeholder="https://the-real-site.com/page">
+      <label for="f-staysec">Stay on Main URL (s)</label>
+      <select id="f-staysec" aria-label="Seconds to stay on Main URL">${secSelectHtml(STAY_PRESETS,c.staySec||10,10)}</select>
+      <p class="muted" style="margin-top:8px">Killer agent for shorteners & ad-chains.</p>
+      ${learnMore('Target URL = shortener link. The agent follows the path, blocks ads/popups, and waits for countdowns to reach the Main URL. Once reached, it stays for the selected time then restarts.', 'Learn more…')}
+      <details style="margin-top:8px"><summary class="muted">Advanced agent options</summary>
+        <div class="toggle-group" style="margin-top:8px">
+          <div class="toggle"><span>Block &amp; remove ad overlays</span><input type="checkbox" id="f-uk-adblock" ${c.ukAdblock!==false?'checked':''}></div>
+          <div class="toggle"><span>Follow pop-up / new-tab links</span><input type="checkbox" id="f-uk-popups" ${c.ukPopups!==false?'checked':''}></div>
+          <div class="toggle"><span>Click download / file buttons</span><input type="checkbox" id="f-uk-downloads" ${c.ukDownloads!==false?'checked':''}></div>
+        </div>
+        <label for="f-uk-stuck" style="margin-top:8px">Stuck recovery (s)</label>
+        <select id="f-uk-stuck">${secSelectHtml([10,15,20,30,45],c.ukStuckSec||20,20)}</select>
+         ${learnMore('If a chain loops without progress, the agent opens the Main URL directly after this time, stays for the selected duration, then restarts the chain.', 'How stuck recovery works…')}
+      </details>`}
     </div></div>
   <button type="button" class="specular-button specular-button--lg full" data-act="save-session"><span class="specular-button__label">${s?'Save Automation':'Create Automation'}</span></button>`;
-  $('#f-preset').addEventListener('change',e=>{ const p=PRESETS[e.target.value]; if(p){ editorSteps=p.map(([action,target,value])=>({id:uid(),action,target,value,optional:false})); $('#steps').innerHTML=editorSteps.map(stepRow).join(''); }});
+  $('#f-preset').addEventListener('change',e=>{ editorMode=e.target.value; editorMainUrl=$('#f-mainurl')?.value||editorMainUrl; editorSteps=[]; render(); });
 }
 function vMonitor(m){
   const s=S.sessions.find(x=>x.id===monitorId);
@@ -377,7 +408,8 @@ function vMonitor(m){
         <button class="btn danger" style="padding:3px 10px;font-size:11.5px" data-act="tab-rotate" data-id="${x.tabId}">${LI('refresh-ccw',12)} Rotate Proxy</button></div>`:''}
       <div class="btn-row" style="margin-top:4px">
         <button class="btn secondary" style="padding:6px 8px;font-size:12px" data-act="pick-tab" data-id="${x.tabId}">Live Preview</button>
-                <button class="btn danger" style="padding:6px 8px;font-size:12px" data-act="close-tab" data-id="${x.tabId}">Close</button>
+        <button class="btn secondary" style="padding:6px 8px;font-size:12px" data-act="tab-translate" data-id="${x.tabId}">${LI('globe',12)} Translate</button>
+        <button class="btn danger" style="padding:6px 8px;font-size:12px" data-act="close-tab" data-id="${x.tabId}">Close</button>
       </div>
     </div>`).join('')||'<p class="muted">Initializing tabs… press Start</p>'}
     </div></div>
@@ -410,6 +442,12 @@ function vTabDetail(m){
         <div class="row" style="margin-top:8px"><input id="chr-type" class="grow" placeholder="Type here → keystrokes go to the tab"><button class="btn secondary" data-act="chr-type">Send ⏎</button></div>
         <div class="btn-row"><button class="btn" data-act="chr-open">Open</button><button class="btn secondary" data-act="chr-close">Close</button></div>
         <p class="muted" style="margin-top:6px">Google sometimes shows a captcha from carrier/datacenter IPs — Bing, DuckDuckGo and most sites render fully. One page per tab; closing the tab closes it.</p>
+      </div>
+      <div class="subhead">Tab Translator</div>
+      <div class="nested">
+        <p class="muted" style="margin:0 0 8px">Read &amp; translate what is written on this tab — page text, buttons and wait messages — so you know the next step.</p>
+        <div class="row"><select id="tab-translate-lang" style="max-width:150px"><option value="bn"${(t._translation?.target||'bn')==='bn'?' selected':''}>Bengali (বাংলা)</option><option value="en"${t._translation?.target==='en'?' selected':''}>English</option></select><button class="btn" data-act="tab-translate" data-id="${t.tabId}">${LI('globe',14)} Translate Page</button></div>
+        <div id="tab-translate-result" style="margin-top:8px"></div>
       </div>
       <div class="subhead">Address Bar</div>
       <div class="row"><button class="icon-btn" data-act="go-back" title="Back"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevron-left" style="vertical-align:-3px" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button><button class="icon-btn" data-act="go-fwd" title="Forward">${LI('chevron-right',18)}</button><input id="addr-url" class="grow" value="${esc(t.url)}" placeholder="https://… or search text"><button class="btn" data-act="goto-url">Go</button></div>
@@ -451,6 +489,7 @@ function vTabDetail(m){
         <button class="btn secondary" data-act="chr-type-fs">Send ⏎</button>
       </div>
     </div>`;
+  renderTranslateBox(t);
 }
 function vProfiles(m){
   m.innerHTML=`<header class="top"><div><h2>Browser Profiles</h2><div class="muted">Independent QA workspaces — sessions, tabs, history & proxy per profile</div></div></header>
@@ -531,7 +570,8 @@ function vSchedules(m){
         <div class="toggle"><span>Per-tab SOCKS5 proxy (different IP per tab)</span><input type="checkbox" id="sc-proxy"></div>
         <div class="toggle"><span>Smart auto-click</span><input type="checkbox" id="sc-autoclick" checked></div>
       </div>
-      <label>Workflow preset</label><select id="sc-preset"><option value="">Default (dismiss popups)</option>${Object.keys(PRESETS).map(p=>`<option>${esc(p)}</option>`).join('')}</select>
+      <label>Workflow mode</label><select id="sc-preset">${WORKFLOW_MODES.map(m=>`<option value="${esc(m)}"${m==='Manual step'?' selected':''}>${esc(m)}</option>`).join('')}</select>
+      <label>Main URL (URL Killer only)</label><input id="sc-mainurl" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://the-real-site.com/page">
       <button type="button" class="specular-button specular-button--lg full" data-act="save-schedule"><span class="specular-button__label">Create Schedule</span></button>
     </div></div>
   <div class="section"><div class="section-head"><div class="ic">${LI('rotate-cw-clock',20)}</div><div><h3>Your Schedules</h3><p>${S.schedules.length} schedule(s)</p></div></div>
@@ -568,19 +608,6 @@ function vProxies(m){
       return `${p.exitIp?CHK(12):LI('loader',12)} Tab ${i+1} → ${esc(p.name||('Proxy '+(all.indexOf(p)+1)))} (${esc(p.host)}:${p.port})${i>=pool.length?' <span class="muted">(share)</span>':''}`;
     }).join('<br>'):'';
   m.innerHTML=`<header class="top"><div><h2>Proxy Vault</h2><div class="muted">Your proxy store — every tab takes its IP from here</div></div></header>
-  <div class="section"><div class="section-head"><div class="ic">${LI('globe',20)}</div><div><h3>Webshare — 10 free proxies</h3><p>Free account · 1 GB/month · HTTP &amp; SOCKS5</p></div></div>
-    <div class="section-body">
-      <label>Webshare API token (Dashboard → Settings → API)</label><input id="ws-token" type="password" value="${esc(S.webshareToken||'')}" placeholder="paste your API token" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
-      <div class="btn-row"><button class="btn secondary" data-act="ws-fetch">Fetch my 10 proxies</button></div>
-      <p class="muted">Sign up free at webshare.io (no card) → copy the API token from the dashboard → paste here → Fetch. The 10 proxies are added to the Vault below with their usernames/passwords, ready for Test and Tab assignment. If you change API keys, old logins for the same IP are kept — new ones are added separately, nothing is overwritten or removed.</p>
-      <div id="ws-result" class="muted" style="margin:8px 0">${fmtLive(S.webshareLast||'')}</div>
-      <div id="ws-ip" class="muted" style="margin:4px 0">${S._myIp?('Server public IP: '+esc(S._myIp)+' — for IP Authorization mode add it in Webshare → Proxy Settings → IP Authorizations'):''}</div>
-      <details style="margin-top:6px"><summary class="muted">No API token? Paste the list from the Webshare dashboard</summary>
-        <p class="muted">One proxy per line: <code>ip:port:username:password</code> (or copy the table columns host, port, username, password separated by spaces/tabs). Passwords are taken exactly as pasted.</p>
-        <textarea id="ws-paste" rows="5" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="45.38.107.97:6014:username:password"></textarea>
-        <button class="btn secondary full" data-act="ws-import-paste">Import pasted proxies</button>
-      </details>
-    </div></div>
   <div class="section"><div class="section-head"><div class="ic">${WP(20)}</div><div><h3>How it works</h3><p>In plain words</p></div></div>
     <div class="section-body">
       <p style="margin:4px 0">1) Keep all your proxies here — 5, 10, 18, as many as you like (with username/password).</p>
@@ -613,7 +640,7 @@ function vProxies(m){
       <label>DNS resolution</label><select id="px-dns"><option value="proxy" selected>Proxy — the proxy server resolves the website name (recommended)</option><option value="direct">Direct</option></select>
       <div id="px-test-result" class="muted" style="margin:8px 0"></div>
       <div class="btn-row"><button class="btn secondary" data-act="px-test">${CHK(14)} Test Connection</button><button type="button" class="specular-button specular-button--md" data-act="px-save"><span class="specular-button__label">＋ Save Proxy</span></button></div>
-      <details style="margin-top:10px"><summary class="muted">Same username &amp; password for all saved proxies? (e.g. all 10 Webshare proxies)</summary>
+      <details style="margin-top:10px"><summary class="muted">Same username &amp; password for all saved proxies?</summary>
         <p class="muted">Type your working Username and Password in the two fields above, then press this — it applies that login to every saved proxy (an automatic backup is taken first) and tests all of them right away.</p>
         <button class="btn secondary full" data-act="px-apply-all">Apply this login to all saved proxies &amp; test all</button>
       </details>
@@ -631,7 +658,6 @@ function vProxies(m){
         <textarea id="my-proxies" rows="6" placeholder="1.2.3.4:1080&#10;user:pass@5.6.7.8:1080">${esc(all.map(p=>(proxyCanonical(p)||'').replace(/^[a-z]+:\/\//i,'')).join('\n'))}</textarea>
         <button class="btn secondary full" data-act="save-my-proxies">Import &amp; Replace All</button></details>
     </div></div>`;
-  if(!S._myIp) apiLong('/v1/net/ip',{},8000).then(r=>{ if(r&&r.ok&&r.ip){ S._myIp=r.ip; const e=$('#ws-ip'); if(e) e.textContent='Server public IP: '+r.ip+' — for IP Authorization mode add it in Webshare → Proxy Settings → IP Authorizations'; } });
 }
 function vDevices(m){
   const all=[...MOBILE_DEVICES,...DESKTOP_DEVICES];
@@ -654,57 +680,37 @@ function vDevices(m){
   ${sec('Desktop devices',all.filter(d=>!isMobile(d)),deskIco)}
   <p class="muted">Each tab uses one device profile: UA, viewport, DPR, platform, language and JS-level navigator spoof match the profile. The “Your real device (no spoofing)” mode is separate.</p>`;
 }
-function vVpn(m){
-  const free=S.freeProxies||[];
-  m.innerHTML=`<header class="top"><div><h2>Free Proxies</h2><div class="muted">From iplocate/free-proxy-list · verified every 30 min</div></div></header>
-  <div class="section"><div class="section-head"><div class="ic">${WP(20)}</div><div><h3>Load free proxies</h3><p>Public SOCKS5 list — for opening websites only</p></div></div>
-    <div class="section-body">
-      <label>Country (ISO · empty = all)</label><input id="fp-country" value="${esc(S.freeCountry||'')}" maxlength="2" placeholder="US / BD …">
-      <label>How many</label><input id="fp-limit" type="number" min="1" max="60" value="${S.freeLimit||20}">
-      <div id="fp-result" class="muted" style="margin:8px 0"></div>
-      <div class="btn-row">
-        <button class="btn secondary" data-act="fp-load">Load list</button>
-        <button class="btn secondary" data-act="fp-import">Import to Vault</button>
-      </div>
-      <p class="muted">These are free public proxies for opening websites. No accounts, no personal data.</p>
-    </div></div>
-  <div class="section"><div class="section-head"><div class="ic">${LI('server',20)}</div><div><h3>Available (${free.length})</h3><p>Loaded from the list</p></div></div>
-    <div class="section-body">
-      ${free.map(p=>`<div class="kv"><span>${esc(p.host)}:${p.port}${p.country&&p.country!=='ZZ'?' · '+esc(p.country):''}</span><b>${p.latencyMs?p.latencyMs+' ms':'SOCKS5'}</b></div>`).join('')||'<p class="muted">Nothing loaded yet — press Load list</p>'}
-    </div></div>`;
-}
 function vProfile(m){
   const u=S.user;
   const life={sessions:S.sessions.length, tabs:S.sessions.reduce((a,s)=>a+(s.tabs?.length||0),0)};
   m.innerHTML=`<header class="top"><div><h2>Profile</h2></div></header>
-  <div class="section"><div class="section-head"><div class="ic">${LI('user',20)}</div><div><h3>Account</h3><p>Signed-in local profile</p></div></div>
+  <div class="section"><div class="section-head"><div class="ic"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-circle-user-round preview-icon"><path d="M17.925 20.056a6 6 0 0 0-11.851.001"/><circle cx="12" cy="11" r="4"/><circle cx="12" cy="12" r="10"/></svg></div><div><h3>Account</h3><p>Signed-in local profile</p></div></div>
     <div class="section-body">
       <div class="row" style="margin-top:8px"><div class="avatar">${esc((u?.name||'?')[0])}</div><div><b>${esc(u?.name||'')}</b><div class="muted">${esc(u?.email||'')}</div></div></div>
       <div class="kv" style="margin-top:10px"><span class="muted">Sessions created</span><b>${life.sessions}</b></div>
       <div class="kv"><span class="muted">Tabs run</span><b>${life.tabs}</b></div>
       <div class="kv"><span class="muted">Local accounts</span><b>1</b></div>
     </div></div>
-  <div class="section"><div class="section-head"><div class="ic">${LI('settings',20)}</div><div><h3>Preferences</h3><p>Defaults for new automations &amp; appearance</p></div></div>
+  <div class="section"><div class="section-head"><div class="ic"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-columns-3-cog preview-icon"><path d="M10.6 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v5.6"/><path d="m14.305 19.53.923-.382"/><path d="M15 3v7.6"/><path d="m15.229 16.852-.924-.383"/><path d="m16.852 15.228-.383-.923"/><path d="m16.852 20.772-.383.924"/><path d="m19.148 15.228.383-.923"/><path d="m19.53 21.696-.382-.924"/><path d="m20.773 16.852.922-.383"/><path d="m20.773 19.148.922.383"/><path d="M9 3v18"/><circle cx="18" cy="18" r="3"/></svg></div><div><h3>Preferences</h3><p>Defaults for new automations &amp; appearance</p></div></div>
     <div class="section-body">
       <div class="field-grid">
-        <div><label>Theme</label><select id="pf-theme"><option ${S.settings.theme==='light'?'selected':''}>light</option><option ${S.settings.theme==='dark'?'selected':''}>dark</option></select></div>
-        <div><label>Preferred Proxy Country</label><input id="pf-country" value="${esc(S.settings.preferredProxyCountry)}"></div>
         <div><label>Default Tabs</label><input id="pf-tabs" type="number" value="${S.settings.defaultTabs}"></div>
         <div><label for="pf-refresh">Default Refresh (s)</label><select id="pf-refresh" aria-label="Default refresh interval (seconds)" data-gwidth="140">${secSelectHtml(REFRESH_PRESETS,S.settings.defaultRefreshSec||30,30)}</select></div>
         <div><label for="pf-scroll">Default Scroll (s)</label><select id="pf-scroll" aria-label="Default scroll interval (seconds)" data-gwidth="140">${secSelectHtml(SCROLL_PRESETS,S.settings.defaultScrollSec||10,10)}</select></div>
       </div>
-      <div class="toggle-group" style="margin-top:12px"><div class="toggle"><span>Notifications</span><input type="checkbox" id="pf-notif" ${S.settings.notifications?'checked':''}></div></div>
+      <div class="toggle-group" style="margin-top:12px"><div class="toggle"><span>${LI('bell',14)} Notifications</span><input type="checkbox" id="pf-notif" ${S.settings.notifications?'checked':''}></div></div>
+      <p id="pf-notif-status" class="muted" style="margin:6px 0">${notifStatusText()}</p>
       <button class="btn full" data-act="save-profile">Save Settings</button>
     </div></div>
-  <div class="section"><div class="section-head"><div class="ic">${LI('database',20)}</div><div><h3>Storage &amp; Backup</h3><p>Export everything as autopilot-backup.json</p></div></div>
+  <div class="section"><div class="section-head"><div class="ic"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-box preview-icon"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg></div><div><h3>Storage &amp; Backup</h3><p>Export everything as autopilot-backup.json</p></div></div>
     <div class="section-body">
       <div class="kv"><span class="muted">Included</span><b>Sessions · Schedules · Settings</b></div>
       <div class="kv"><span class="muted">Advanced (native only)</span><b>Fingerprint · Shizuku/root · Real tunnels</b></div>
       <div class="btn-row"><button class="btn secondary" data-act="export-backup">${LI('download',14)} Export Backup</button></div>
     </div></div>
-  <div class="section"><div class="section-head"><div class="ic">${LI('flask-conical',20)}</div><div><h3>Diagnostics</h3><p>Live self-test — backend, fetch, iframe automation, devices, proxy</p></div></div>
+  <div class="section"><div class="section-head"><div class="ic"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-loader preview-icon"><path d="M12 2v4"/><path d="m16.2 7.8 2.9-2.9"/><path d="M18 12h4"/><path d="m16.2 16.2 2.9 2.9"/><path d="M12 18v4"/><path d="m4.9 19.1 2.9-2.9"/><path d="M2 12h4"/><path d="m4.9 4.9 2.9 2.9"/></svg></div><div><h3>Diagnostics</h3><p>Live self-test — backend, fetch, iframe automation, devices, proxy</p></div></div>
     <div class="section-body"><button class="btn secondary full" data-act="selftest">${LI('play',14)} Run Self-Test (all functions)</button><div id="selftest-result" style="margin-top:10px"></div></div></div>
-  <div class="section danger"><div class="section-head"><div class="ic">${LI('triangle-alert',20)}</div><div><h3>Sign Out</h3><p>Stops any active automation first</p></div></div>
+  <div class="section danger"><div class="section-head"><div class="ic"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-square-arrow-right-exit preview-icon"><path d="M11 12h10"/><path d="m17 16 4-4-4-4"/><path d="M21 6.33V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-1.33"/></svg></div><div><h3>Sign Out</h3><p>Stops any active automation first</p></div></div>
     <div class="section-body"><button class="btn danger full" data-act="sign-out">Sign Out</button></div></div>`;
 }
 
@@ -761,7 +767,6 @@ const COUNTRY_TZ={US:'America/New_York',CA:'America/Toronto',MX:'America/Mexico_
  AU:'Australia/Sydney',NZ:'Pacific/Auckland',ZA:'Africa/Johannesburg',NG:'Africa/Lagos',EG:'Africa/Cairo',KE:'Africa/Nairobi'};
 function proxyTz(p){ if(!p) return null; return p.tz || COUNTRY_TZ[String(p.country||'').toUpperCase()] || null; }
 function tabSeed(tabId){ let h=0; for(const ch of String(tabId)) h=(h*31+ch.charCodeAt(0))>>>0; return (h%997)+1; }
-function wsKeyId(token){ let h=2166136261; for(const ch of String(token||'')){ h^=ch.charCodeAt(0); h=Math.imul(h,16777619)>>>0; } return (h>>>0).toString(36); }
 function snapshotPx(){
   // Keep a union of the current list AND older backup entries so a working
   // login isn't lost from backup history after several bulk changes.
@@ -1098,20 +1103,6 @@ function gatherPxForm(){
     password: auth==='userpass'?($('#px-pass')?.value||''):'' , // never trim passwords
     dns:$('#px-dns')?.value||'proxy', country:'MY' };
 }
-async function wsCredHint(p){
-  const token=S.webshareToken; if(!token||!p||!p.host) return '';
-  try{
-    const r=await apiLong('/v1/proxies/webshare',{method:'POST',body:JSON.stringify({token})},25000);
-    if(!r||!r.ok||!Array.isArray(r.list)) return '';
-    const m=r.list.find(x=>x.host===p.host&&+x.port===+p.port);
-    if(!m) return 'Webshare API: '+p.host+':'+p.port+' is not in your current proxy list — the address/port changed. Press Fetch my 10 proxies.';
-    const sameU=String(m.username||'')===String(p.username||''); const sameP=String(m.password||'')===String(p.password||'');
-    if(sameU&&sameP) return 'Webshare API check: username & password MATCH your account list, yet the proxy refused — account-side (authentication mode / IP Authorization / plan limit). Check Webshare dashboard → Proxy Settings.';
-    if(!sameU&&!sameP) return 'Webshare API check: BOTH username and password DIFFER from your account list (API: user '+m.username.length+' chars, password '+String(m.password||'').length+' chars). Press Fetch my 10 proxies to apply the correct ones.';
-    if(!sameP) return 'Webshare API check: password DIFFERS — your account list has a '+String(m.password||'').length+'-character password, you entered '+String(p.password||'').length+'. Press Fetch my 10 proxies to apply the correct password.';
-    return 'Webshare API check: username DIFFERS from your account list. Press Fetch my 10 proxies to apply the correct username.';
-  }catch{ return ''; }
-}
 async function testProxyList(list){
   let okN=0;
   for(let off=0; off<list.length; off+=12){
@@ -1191,7 +1182,8 @@ function loadIntoFrame(el,html,url){
 function patchTab(s,t){
   // update DOM in place (no full re-render: that would reload iframes)
   const el=document.getElementById('frame-'+t.tabId);
-  if(el){ if(t.direct) el.src=t.url; else if(t.html) loadIntoFrame(el,t.html,t.url); }
+  if(el){ if(t.direct) el.src=t.url; else if(t.html){ const injected=loadIntoFrame(el,t.html,t.url);
+    if(injected && s.config.customJs){ try{ el.contentWindow?.eval(s.config.customJs); log(s,'JS',`Tab ${t.tabIndex+1}: Custom JS executed`); }catch(e){ log(s,'JS','Custom JS error: '+e.message); } } } }
   const fsEl=document.getElementById('frame-fs-'+t.tabId);
   if(fsEl && document.getElementById('fs-overlay') && !document.getElementById('fs-overlay').classList.contains('hidden')){
     if(t.direct) fsEl.src=t.url; else if(t.html) loadIntoFrame(fsEl,t.html,t.url);
@@ -1393,12 +1385,17 @@ function applyNavSuccess(s,t,j,opts={}){
   if(j?.pageId) t.chrPageId=j.pageId;
   if(opts.base) t.chrBase=opts.base;
   const httpStatus=Number(j?.httpStatus||0)||0;
-  t.chrReadyAt=Date.now(); t.status='LOADED'; t.chrError=''; t.chrErrorText=''; t.httpStatus=httpStatus; t.chrErrAt=0;
+  t.chrReadyAt=Date.now(); t._aiLoadedAt=Date.now(); t.status='LOADED'; t.chrError=''; t.chrErrorText=''; t.httpStatus=httpStatus; t.chrErrAt=0;
   t._chrRetries=0; t._chrDead=false; clearTabRetry(t); t.retryAt=0;
   const fu=j?.finalUrl&&!CHR_ERR_URL.test(String(j.finalUrl))?String(j.finalUrl):'';
   if(fu && /^https?:/i.test(fu)) t.finalUrl=fu; else delete t.finalUrl;
   if(t.chrPageId) s._chrMode=true;
   if(s.status==='RUNNING' && s._chrMode && !s._stopReq && !t._schedActive) armTabSchedule(s,t);
+  if(s.config.customJs && t.chrPageId && !s._stopReq){
+    chrPost('/v1/chromium/action',{pageId:t.chrPageId,action:'eval',js:s.config.customJs})
+      .then(r=>{ if(r.j?.error) log(s,'JS',`Tab ${t.tabIndex+1}: Custom JS error: `+r.j.error); else log(s,'JS',`Tab ${t.tabIndex+1}: Custom JS executed`); })
+      .catch(()=>{});
+  }
   if(!opts.quiet && (first||prevErr)) log(s,'Tab',`Tab ${t.tabIndex+1}: ${first?'page opened':'page loaded'} — ${urlHost(t.url)}${t.proxyHost?' via proxy '+t.proxyHost:' (direct)'}`);
   save();
   const ov=typeof document!=='undefined'&&document.getElementById('fs-overlay');
@@ -1484,11 +1481,305 @@ async function recoverChrErrorTab(s,t){
   applyNavFailure(s,t,j||{error:'Backend unreachable — could not reopen the page'});
   return true;
 }
+/* ---------------- AI automation + URL Killer agent ---------------- */
+const AI_LIB_JS=`const vis=e=>{try{const r=e.getBoundingClientRect(),st=getComputedStyle(e);return r.width>4&&r.height>4&&st.visibility!=='hidden'&&st.display!=='none';}catch{return false;}};
+const safe=e=>!/logout|delete|checkout|purchase|buy now|pay now|sign out|remove account/i.test((e.innerText||e.getAttribute('aria-label')||''));
+const label=e=>((e.innerText||e.getAttribute('aria-label')||e.getAttribute('title')||e.getAttribute('href')||'').trim().replace(/\\s+/g,' ').slice(0,90));
+const all=()=>[...document.querySelectorAll('a,button,[role="button"],input[type=submit]')].filter(vis).filter(safe);
+const isClose=e=>/^(×|x|close|dismiss|skip ad|skip|✕|✖)$/i.test(label(e))||/close|dismiss|popup|modal|ad-close|cross/i.test((e.className||'')+' '+(e.id||'')+' '+(e.getAttribute('aria-label')||''));
+const isDownload=e=>/download|save file|get file|free download|direct link|ডাউনলোড/i.test(label(e))||e.hasAttribute('download');
+const isPath=e=>/continue|next|proceed|go on|click here|skip|allow|open|verify|start|get link|forward|→|>>/i.test(label(e))&&!/skip ad/i.test(label(e));
+const adLike=e=>{try{let p=e;for(let i=0;i<5&&p;i++,p=p.parentElement){const k=(p.className&&typeof p.className==='string'?p.className:'')+' '+(p.id||'')+' '+(p.getAttribute&&p.getAttribute('data-ad')||'');if(/\\b(ads?|advert|sponsor|banner|popup|modal|overlay|interstitial|promo)\\b/i.test(k)||p.tagName==='INS'||/sponsored/i.test(p.getAttribute('rel')||''))return true;}return false;}catch{return false;}};`;
+const AI_SCAN_JS=`JSON.stringify((()=>{${AI_LIB_JS}
+  const txt=(document.body?.innerText||'').slice(0,3000);
+  const wm=txt.match(/(?:wait|please wait|refresh in|starts? in|countdown|seconds?)\\D{0,12}(\\d{1,3})/i);
+  const items=all();
+  return {url:location.href,title:document.title,scrollY:Math.round(scrollY||0),scrollH:document.scrollingElement?.scrollHeight||0,
+    close:items.filter(isClose).map(label),download:items.filter(isDownload).map(label),path:items.filter(isPath).map(label),
+    adCount:[...document.querySelectorAll('[class*="ad"],[id*="ad"],[data-ad],[class*="sponsor"],iframe,ins')].filter(vis).length,
+    links:items.length,waitSec:wm?Number(wm[1]):0};
+})())`;
+const AI_CLICK_JS=kind=>`(()=>{${AI_LIB_JS}
+  const k=${JSON.stringify(kind)}; let list=all();
+  if(k==='close') list=list.filter(isClose);
+  else if(k==='download') list=list.filter(isDownload);
+  else if(k==='path') list=list.filter(isPath);
+  else if(k==='ad'){
+    const ads=[...document.querySelectorAll('[class*="ad"],[id*="ad"],[data-ad],[class*="sponsor"],iframe,ins')].filter(vis);
+    const direct=ads.map(e=>e.closest('a,button,[role="button"]')||e.querySelector('a,button,[role="button"]')||e).filter(vis).filter(safe);
+    if(direct.length) list=direct; // prefer an on-screen ad; otherwise any visible link
+  }
+  if(!list.length) return '';
+  const el=list[Math.floor(Math.random()*Math.min(list.length,3))];
+  const tx=label(el)||'(ad)'; el.click(); return tx;
+})()`;
+const aiSleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function aiEval(t,js){
+  if(!t?.chrPageId) return null;
+  try{ const r=await chrPost('/v1/chromium/action',{pageId:t.chrPageId,action:'eval',js}); return r.j&&!r.j.error?r.j.result:null; }catch{ return null; }
+}
+async function aiScan(t){ const raw=await aiEval(t,AI_SCAN_JS); try{ return JSON.parse(raw); }catch{ return null; } }
+async function aiClick(t,kind){ const tx=await aiEval(t,AI_CLICK_JS(kind)); return tx?String(tx):''; }
+async function tabPageText(t){
+  if(t?.chrPageId){
+    const raw=await aiEval(t,`JSON.stringify((()=>{
+      const txt=(document.body?.innerText||document.documentElement?.innerText||'').replace(/\\s+/g,' ').trim().slice(0,1000);
+      const btns=[...document.querySelectorAll('a,button,[role="button"],input[type=submit]')]
+        .filter(e=>{try{const r=e.getBoundingClientRect(),st=getComputedStyle(e);return r.width>4&&r.height>4&&st.display!=='none'&&st.visibility!=='hidden';}catch{return false;}})
+        .map(e=>((e.innerText||e.getAttribute('aria-label')||e.getAttribute('title')||'')).trim().replace(/\\s+/g,' '))
+        .filter(Boolean).slice(0,14);
+      return {text:txt,buttons:[...new Set(btns)]};
+    })())`);
+    try{ const o=JSON.parse(raw); if(o&&(o.text||o.buttons?.length)) return o; }catch{}
+  }
+  if(t?.html){
+    const div=document.createElement('div'); div.innerHTML=t.html;
+    const txt=(div.innerText||div.textContent||'').replace(/\s+/g,' ').trim().slice(0,1000);
+    const buttons=[...div.querySelectorAll('a,button')].map(e=>(e.innerText||'').trim().replace(/\s+/g,' ')).filter(Boolean).slice(0,14);
+    return {text:txt,buttons:[...new Set(buttons)]};
+  }
+  return {text:'',buttons:[]};
+}
+async function translateTab(s,t){
+  const box=$('#tab-translate-result');
+  if(box) box.innerHTML='<p class="muted">Reading page &amp; translating…</p>';
+  const target=$('#tab-translate-lang')?.value||'bn';
+  const {text,buttons}=await tabPageText(t);
+  if(!text && !buttons.length){ t._translation=null; if(box) box.innerHTML='<p class="muted">No page text yet — open the tab first.</p>'; return; }
+  const r=await apiLong('/v1/translate',{method:'POST',body:JSON.stringify({text:text.slice(0,1200),target})},20000);
+  let btnOut=[];
+  if(buttons.length){
+    const br=await apiLong('/v1/translate',{method:'POST',body:JSON.stringify({text:buttons.join(' | ').slice(0,1000),target})},20000);
+    btnOut=br?.ok?String(br.translated).split('|').map(x=>x.trim()):buttons;
+  }
+  t._translation={target,original:text,translated:r?.ok?String(r.translated):'',detected:r?.detected||'',buttons,buttonsTrans:btnOut,error:r?.error||'',at:Date.now()};
+  renderTranslateBox(t);
+}
+function renderTranslateBox(t){
+  const box=$('#tab-translate-result'); if(!box) return;
+  const tr=t._translation;
+  if(!tr){ box.innerHTML='<p class="muted">Tap Translate to read this page in your language.</p>'; return; }
+  const rows=tr.buttons.map((b,i)=>`<div class="kv"><span>${esc(b)}</span><b style="font-weight:500;text-align:right">${esc(tr.buttonsTrans[i]||'')}</b></div>`).join('');
+  box.innerHTML=`<div class="nested">
+    <div class="kv"><span class="muted">Detected language</span><b>${esc(tr.detected||'unknown')} → ${esc(tr.target)}</b></div>
+    <p style="margin:8px 0;line-height:1.55">${esc(tr.translated||tr.error||'Translation unavailable')}</p>
+    ${rows?`<div class="subhead">Buttons &amp; links (next step)</div>${rows}`:''}
+    <details style="margin-top:6px"><summary class="muted">Original page text</summary><p class="muted" style="white-space:pre-wrap;word-break:break-word">${esc(tr.original)}</p></details>
+  </div>`;
+}
+// URL Killer: capture window.open popups so ad popups can be blocked and
+// "Continue" popups can be followed in the same tab like a human would.
+const UK_HOOK_JS=`(()=>{if(window.__ukHooked)return true;window.__ukHooked=true;window.__ukPopups=[];
+  const orig=window.open;
+  window.open=function(u,t,f){const s=String(u||'');window.__ukPopups.push(s);
+    if(/ad|sponsor|doubleclick|adsterra|popads|propeller/i.test(s)&&window.__ukBlockAds!==false)return null;
+    if(s&&s!=='about:blank'){try{location.href=s;}catch{}}
+    return null;};
+  return true;})()`;
+const UK_SCAN_JS=`JSON.stringify((()=>{${AI_LIB_JS}
+  const txt=(document.body?.innerText||'').slice(0,4000);
+  const wm=txt.match(/(?:wait|please wait|refresh in|starts? in|ready in|countdown|seconds?)\\D{0,14}(\\d{1,3})/i);
+  const cd=[...document.querySelectorAll('[id*="countdown"],[class*="countdown"],[id*="timer"],[class*="timer"],[data-countdown],[data-time]')]
+    .map(e=>Number(String(e.getAttribute('data-countdown')||e.getAttribute('data-time')||e.innerText||'').replace(/[^0-9]/g,'').slice(0,3))||0).filter(n=>n>0&&n<=120);
+  const meta=document.querySelector('meta[http-equiv="refresh" i]');
+  const mc=meta?(meta.getAttribute('content')||'').match(/(\\d+)\\s*;?\\s*(?:url=([^'"]+))?/i):null;
+  return {url:location.href,title:document.title,text:txt.slice(0,400),
+    waitSec:wm?Number(wm[1]):0,cdSec:cd.length?Math.min(...cd):0,
+    metaRefreshSec:mc?Number(mc[1]):0,metaRefreshUrl:mc&&mc[2]?String(mc[2]):'',
+    close:all().filter(isClose).map(label),
+    adCount:[...document.querySelectorAll('[class*="ad"],[id*="ad"],[data-ad],[class*="sponsor"],iframe,ins')].filter(vis).length,
+    overlayCount:[...document.querySelectorAll('[class*="overlay"],[class*="popup"],[class*="modal"],[class*="interstitial"]')].filter(vis).length,
+    popups:(window.__ukPopups||[]).slice(0,10),
+    forms:[...document.querySelectorAll('form')].filter(vis).length,
+    links:all().length};
+})())`;
+// Advanced scored candidate explorer: ranks progress/download buttons above ads.
+const UK_EXPLORE_JS=`JSON.stringify((()=>{${AI_LIB_JS}
+  const mainUrl=${'__MAIN__'}; let mainHost='';try{mainHost=new URL(mainUrl).host.replace(/^www\\./,'');}catch{}
+  const AD_HOSTS=/googleadservices|doubleclick|googlesyndication|adsterra|propellerads|exoclick|popads|taboola|outbrain|clickserve|adservice|track|affiliate/i;
+  const BAD=/install|subscribe|notification|newsletter|sign in|log in|buy now|pricing|privacy|terms|advertisement|sponsored/i;
+  const GOOD=/continue|next|proceed|click here|open link|get link|download|verify|allow|start|forward|→|>>|skip|go now/i;
+  const items=[...document.querySelectorAll('a[href],button,[role="button"],input[type=submit],input[type=button],area[href]')].filter(vis).filter(safe);
+  const list=items.map(e=>{
+    const t=label(e), href=e.getAttribute('href')||e.action||e.getAttribute('onclick')||'';
+    let s=0;
+    if(mainHost && href.includes(mainHost)) s+=80;
+    if(GOOD.test(t)) s+=35;
+    if(isDownload(e)) s+=25;
+    if(isPath(e)) s+=15;
+    if(/^(continue|next|btn|cta|submit|go|download|link)/i.test((e.id||'')+' '+(typeof e.className==='string'?e.className:''))) s+=15;
+    if(/window\\.open|location\\./i.test(e.getAttribute('onclick')||'')) s+=10;
+    const r=e.getBoundingClientRect(); if(r.top>=0&&r.top<innerHeight) s+=8;
+    if(adLike(e)) s-=90;
+    if(BAD.test(t)) s-=70;
+    if(AD_HOSTS.test(href)) s-=80;
+    if(e.disabled||e.getAttribute('aria-disabled')==='true') s-=40;
+    return {t:t.slice(0,70),href:String(href).slice(0,180),s:Math.round(s),dl:isDownload(e),dis:!!e.disabled};
+  }).filter(x=>x.s>0).sort((a,b)=>b.s-a.s).slice(0,12);
+  window.__ukCands=list;
+  return {cands:list,count:items.length};
+})())`;
+const UK_ACT_JS=(kind,mainUrl,arg)=>`(()=>{${AI_LIB_JS}
+  const k=${JSON.stringify(kind)}, mainUrl=${JSON.stringify(mainUrl)}, arg=${JSON.stringify(arg)};
+  if(k==='hook') return (${UK_HOOK_JS});
+  if(k==='popups'){window.__ukPopups=[];return true;}
+  if(k==='click'){
+    const c=(window.__ukCands||[])[arg];
+    if(!c) return '';
+    const items=[...document.querySelectorAll('a[href],button,[role="button"],input[type=submit],input[type=button],area[href]')].filter(vis).filter(safe);
+    const el=items.find(e=>label(e)===c.t && (e.getAttribute('href')||e.action||e.getAttribute('onclick')||'').slice(0,180)===c.href);
+    if(!el) return '';
+    const tx=label(el)||c.href; el.click(); return tx;
+  }
+  if(k==='close'){
+    const b=all().filter(isClose)[arg||0]||all().filter(isClose)[0];
+    if(!b) return ''; const tx=label(b); b.click(); return tx;
+  }
+  if(k==='stripAds'){
+    const nodes=[...document.querySelectorAll('[class*="ad"],[id*="ad"],[data-ad],[class*="sponsor"],[class*="overlay"],[class*="interstitial"],iframe,ins')]
+      .filter(vis).filter(e=>!e.querySelector('main,article,#content')&&!/main|content|article/i.test(e.id||''));
+    let n=0; for(const e of nodes){ try{e.remove();n++;}catch{} }
+    return String(n);
+  }
+  if(k==='submit'){
+    const f=[...document.querySelectorAll('form')].filter(vis)[0];
+    if(!f) return ''; const b=[...f.querySelectorAll('button,input[type=submit]')].filter(vis)[0];
+    if(b){const tx=label(b);b.click();return tx;} f.submit(); return 'form submitted';
+  }
+  if(k==='jump'){ location.href=mainUrl; return mainUrl; }
+  return '';
+})()`;
+async function ukAct(t,kind,arg='',mainUrl=''){
+  const raw=await aiEval(t,UK_ACT_JS(kind,mainUrl,arg)); return raw==null?'':String(raw);
+}
+function sameDestination(a,b){
+  const norm=x=>{ try{ const u=new URL(normalizeUrl(x)); return u.host.replace(/^www\./,'')+u.pathname.replace(/\/$/,'')+u.search; }catch{ return String(x||'').trim().replace(/\/$/,''); } };
+  if(!a||!b) return false; const na=norm(a),nb=norm(b);
+  return na===nb || na.startsWith(nb);
+}
+async function aiHumanStep(s,t){
+  const L=(label,msg)=>log(s,label,`Tab ${t.tabIndex+1}: ${msg}`);
+  const scan=await aiScan(t); if(!scan) return;
+  await aiSleep(300+Math.round(Math.random()*700)); // natural human dwell (timers remain exact)
+  if(scan.close.length){ const c=await aiClick(t,'close'); if(c){ L('AI',`closed pop-up "${c}" via cross button`); return; } }
+  const age=Date.now()-(t._aiLoadedAt||0);
+  const down=180+Math.round(Math.random()*260);
+  await aiEval(t,`(()=>{try{scrollTo({top:scrollY+${down},behavior:'smooth'});}catch{scrollTo(0,scrollY+${down});}return Math.round(scrollY);})()`);
+  L('AI',`scanned page (${scan.links} links) and scrolled ~${down}px`);
+  if(age>=3000 && scan.download.length){ const c=await aiClick(t,'download'); if(c){ L('AI',`clicked download "${c}" after natural dwell`); return; } }
+  if(age>=5000 && Math.random()<0.4){ const c=await aiClick(t,'path'); if(c) L('AI',`followed "${c}"`); }
+}
+async function aiEndAdClick(s,t){
+  const c=await aiClick(t,'ad');
+  log(s,'AI',`Tab ${t.tabIndex+1}: `+(c?`clicked ad "${c}" ~8s before refresh`:'no ad visible at end of cycle'));
+}
+const mainHostOf=u=>{ try{ return new URL(normalizeUrl(u)).host.replace(/^www\./,''); }catch{ return ''; } };
+async function startUrlKiller(s,t){
+  if(t._ukTimer || t.closed || s.status!=='RUNNING') return;
+  const loop=async()=>{
+    if(t.closed || s.status!=='RUNNING' || s._stopReq || !t.chrPageId) return;
+    let delay=1400;
+    try{ delay=await urlKillerTick(s,t)||1400; }catch(e){ log(s,'URL Killer',`Tab ${t.tabIndex+1}: ${String(e.message||e).slice(0,140)}`); }
+    if(t.closed || s.status!=='RUNNING' || s._stopReq) return;
+    t._ukTimer=setTimeout(loop,Math.max(600,Math.min(4000,delay)));
+  };
+  t._ukTimer=setTimeout(loop,900);
+}
+async function urlKillerTick(s,t){
+  const L=msg=>log(s,'URL Killer',`Tab ${t.tabIndex+1}: ${msg}`);
+  const main=normalizeUrl(s.config.mainUrl||''), mHost=mainHostOf(main);
+  const adblock=s.config.ukAdblock!==false, popupsOk=s.config.ukPopups!==false, downloadsOk=s.config.ukDownloads!==false;
+  const stuckSec=Math.max(5,+s.config.ukStuckSec||20);
+  let scan=null; try{ scan=JSON.parse(await aiEval(t,UK_SCAN_JS)); }catch{}
+  if(!scan) return 1600;
+  if(!t._ukHooked){ await ukAct(t,'hook','',main); await ukAct(t,'popups'); t._ukHooked=true; }
+  // 1) Main URL reached -> stay timer (no refresh/scroll timers at all)
+  if(sameDestination(scan.url,main)){
+    if(!t._ukReachedAt){
+      t._ukReachedAt=Date.now(); t._ukStaySec=Math.max(1,+s.config.staySec||10);
+      t._ukStuckSince=0; t._ukJumped=false;
+      L(`Main URL opened — staying ${t._ukStaySec}s`); notify('Main URL reached',main); save();
+      if(view==='monitor'&&monitorId===s.id) render();
+    }
+    const left=Math.max(0,Math.ceil((t._ukReachedAt+t._ukStaySec*1000-Date.now())/1000));
+    t.nextAt=t._ukReachedAt+t._ukStaySec*1000; t.nextLabel='Stay on Main URL · '+left+'s';
+    if(Date.now()>=t._ukReachedAt+t._ukStaySec*1000){
+      t._ukReachedAt=0; t.nextAt=null; t.nextLabel=null; t._ukWaitUntil=0; t._ukTried=[]; t._ukScanUrl=''; t._ukJumped=false;
+      L('stay time over — restarting from shortener'); save();
+      await ensureChromium(s,t,{force:true});
+    }
+    return 1000;
+  }
+  t.nextAt=null; t.nextLabel='Finding Main URL…';
+  if(scan.url!==t._ukScanUrl){
+    t._ukScanUrl=scan.url; t._ukCloseTries=0; t._ukStripTries=0; t._ukTried=[]; t._ukWaitUntil=0; t._ukWaitedUrl=''; t._ukFormTried=false;
+  }
+  // 2) Pop-up / new-tab links captured by the window.open hook
+  if(popupsOk && scan.popups.length){
+    const p=scan.popups.find(u=>u&&normalizeUrl(u)!==normalizeUrl(scan.url)&&(sameDestination(u,main)||(mHost&&String(u).includes(mHost))))
+      ||scan.popups.find(u=>u&&normalizeUrl(u)!==normalizeUrl(scan.url));
+    if(p){ await ukAct(t,'popups'); L('followed pop-up link '+String(p).slice(0,90)); return 900; }
+  }
+  // 3) Close pop-up ads with their cross button (human-like)
+  if(adblock && scan.close.length && (t._ukCloseTries||0)<3){
+    const c=await ukAct(t,'close',t._ukCloseTries||0);
+    if(c){ t._ukCloseTries=(t._ukCloseTries||0)+1; L(`closed ad/pop-up "${c}"`); return 900; }
+  }
+  // 4) Strip stubborn ad/overlay nodes when the close button doesn't work
+  if(adblock && (scan.adCount+scan.overlayCount)>0 && (t._ukStripTries||0)<2 && (t._ukCloseTries||0)>=2){
+    const n=await ukAct(t,'stripAds');
+    if(+n>0){ t._ukStripTries=(t._ukStripTries||0)+1; L(`removed ${n} stuck ad/overlay element(s)`); return 900; }
+  }
+  // 5) Honor on-page countdown / disabled timer / meta refresh
+  const waitSec=Math.max(scan.waitSec||0,scan.cdSec||0,scan.metaRefreshSec||0);
+  if(waitSec>0 && t._ukWaitedUrl!==scan.url){
+    t._ukWaitedUrl=scan.url; t._ukWaitUntil=Date.now()+Math.min(waitSec,60)*1000;
+    L(`waiting ${Math.min(waitSec,60)}s for on-page countdown`); return 1100;
+  }
+  if(t._ukWaitUntil && t._ukWaitUntil>Date.now()){
+    t.nextLabel='Waiting '+Math.ceil((t._ukWaitUntil-Date.now())/1000)+'s'; return 1000;
+  }
+  t._ukWaitUntil=0;
+  // 6) Meta-refresh that points straight to the Main URL
+  if(scan.metaRefreshUrl && sameDestination(scan.metaRefreshUrl,main)){
+    await chrPost('/v1/chromium/navigate',{pageId:t.chrPageId,url:normalizeUrl(scan.metaRefreshUrl)});
+    L('followed meta-refresh toward Main URL'); return 1000;
+  }
+  // 7) Ranked candidate click (progress/download buttons beat ads)
+  let cands=[]; try{ cands=(JSON.parse(await aiEval(t,UK_EXPLORE_JS.replace('__MAIN__',JSON.stringify(main))) )||{}).cands||[]; }catch{}
+  if(!downloadsOk) cands=cands.filter(c=>!c.dl);
+  const pick=cands.find(c=>!(t._ukTried||[]).includes(c.t+'|'+c.href));
+  if(pick){
+    (t._ukTried=t._ukTried||[]).push(pick.t+'|'+pick.href);
+    const clicked=await ukAct(t,'click',cands.indexOf(pick),main);
+    L((pick.dl?'clicked download ':'followed ')+`"${clicked||pick.t}" (score ${pick.s})`);
+    return 1100;
+  }
+  // 8) Submit an interstitial form if nothing else worked
+  if(scan.forms>0 && !t._ukFormTried){
+    t._ukFormTried=true; const f=await ukAct(t,'submit');
+    if(f){ L('submitted interstitial form ('+f+')'); return 1200; }
+  }
+  // 9) Stuck recovery: if the ad chain never reaches Main URL, jump directly
+  if(!t._ukStuckSince) t._ukStuckSince=Date.now();
+  const stuckFor=Math.round((Date.now()-t._ukStuckSince)/1000);
+  t.nextLabel='Finding Main URL · '+stuckFor+'s';
+  if(stuckFor>=stuckSec && !t._ukJumped){
+    t._ukJumped=true; t._ukStuckSince=0;
+    L(`ad chain stalled ${stuckFor}s — opening Main URL directly`);
+    await chrPost('/v1/chromium/navigate',{pageId:t.chrPageId,url:main});
+  }
+  return stuckFor>=stuckSec?2200:1400;
+}
 function resetTabSchedule(s,t){
   if(!t) return;
   t._schedGen=(t._schedGen||0)+1;
   t._schedActive=false;
   if(t._schedTimer){ clearTimeout(t._schedTimer); t._schedTimer=null; }
+  if(t._ukTimer){ clearTimeout(t._ukTimer); t._ukTimer=null; }
+  if(t._aiAdTimer){ clearTimeout(t._aiAdTimer); t._aiAdTimer=null; }
+  t._ukReachedAt=0; t._ukWaitUntil=0; t._ukCloseTries=0; t._ukScanUrl=''; t._ukWaitedUrl='';
+  t._ukStripTries=0; t._ukTried=[]; t._ukStuckSince=0; t._ukJumped=false; t._ukFormTried=false;
   clearTabRetry(t); t.retryAt=0;
   t.nextAt=null; t.nextScrollAt=0; t.nextRefreshAt=0; t.nextLabel=null;
 }
@@ -1497,6 +1788,7 @@ function armTabSchedule(s,t){
   if(!s||!t||t.closed||s.status!=='RUNNING'||t._schedActive) return;
   if(CHR_ERR_STATUS.includes(t.status)) return; // error pages wait for auto-retry, not workflow timers
   if(s._chrMode && !t.chrPageId) return;
+  if(s.config.mode==='URL Killer'){ startUrlKiller(s,t); return; } // no refresh/scroll timers
   const nowT=Date.now();
   const scrollMs=_intervalMs(s.config.scrollSec,10), refreshMs=_intervalMs(s.config.refreshSec,30);
   // Both countdowns start from the moment the page is actually loaded/opened.
@@ -1506,6 +1798,11 @@ function armTabSchedule(s,t){
   t.nextRefreshAt=nowT+refreshMs;
   t._schedActive=true;
   scheduleTab(s,t);
+  if(s.config.mode==='AI automation'){
+    if(t._aiAdTimer) clearTimeout(t._aiAdTimer);
+    const gen=t._schedGen;
+    t._aiAdTimer=setTimeout(()=>{ if(s.status==='RUNNING'&&!t.closed&&t._schedGen===gen&&t.chrPageId) aiEndAdClick(s,t); },Math.max(500,refreshMs-8000));
+  }
 }
 function scheduleTab(s,t){
   if(s.status!=='RUNNING'||t.closed||!t._schedActive) return;
@@ -1565,9 +1862,11 @@ async function runTabTimer(s,t,gen){
     t.nextScrollAt=0; // busy: re-anchored after the step completes (never early)
     const steps=s.config.workflow?.length? s.config.workflow : [{action:'SMART_SCROLL',value:'450'}];
     const step=steps[(t.stepIdx||0)%steps.length]; t.stepIdx=(t.stepIdx||0)+1;
-    t.nextAt=null; t.nextLabel=stepLabel(step)+'…';
+    t.nextAt=null; t.nextLabel=s.config.mode==='AI automation'?'AI browsing…':stepLabel(step)+'…';
     if(s._chrMode){
-      await execStepChr(s,t,step);
+      if(s.config.mode==='AI automation') await aiHumanStep(s,t);
+      else await execStepChr(s,t,step);
+      if(s.config.mode!=='AI automation' && s.config.autoClick && step.action!=='AUTO_CLICK') await execStepChr(s,t,{action:'AUTO_CLICK'});
       if(s.status==='RUNNING'&&!t.closed&&t._schedGen===gen && s.config.customJs && s.config.customJsAutoReload){
         try{ await chrPost('/v1/chromium/action',{pageId:t.chrPageId,action:'eval',js:s.config.customJs}); log(s,'JS',`Tab ${t.tabIndex+1}: Custom JS executed`); }
         catch(e){ log(s,'JS','Custom JS error: '+e.message); }
@@ -1579,7 +1878,9 @@ async function runTabTimer(s,t,gen){
         log(s,'Navigate',`Tab ${t.tabIndex+1} -> ${t.url}`);
         await loadTab(s,t);
       } else {
-        execStep(s,t,step);
+        if(s.config.mode==='AI automation') await aiHumanStep(s,t);
+        else execStep(s,t,step);
+        if(s.config.mode!=='AI automation' && s.config.autoClick && step.action!=='AUTO_CLICK') execStep(s,t,{action:'AUTO_CLICK'});
         if(s.config.customJs && s.config.customJsAutoReload){ const w=frameWin(t.tabId); try{ w?.eval(s.config.customJs); log(s,'JS',`Tab ${t.tabIndex+1}: Custom JS executed`); }catch(e){ log(s,'JS','Custom JS timed out/error: '+e.message); } }
       }
     }
@@ -1601,7 +1902,7 @@ async function startEngine(s){
   let working=[];
   if(cfg.enableProxy){
     log(s,'Proxy','Syncing live SOCKS5 proxies for per-tab IPs…'); if(view==='monitor')render();
-    try{ working = (await getWorkingProxies(cfg.preferredCountry||S.settings.preferredProxyCountry, cfg.tabCount, s))||[]; }
+    try{ working = (await getWorkingProxies(cfg.preferredCountry||'', cfg.tabCount, s))||[]; }
     catch(e){ working=[]; log(s,'Warn','Proxy sync failed: '+String(e&&e.message||e).slice(0,140)); }
     if(s._stopReq){ s.status='STOPPED'; if(s._proxyState&&!s._proxyState.finishedAt) s._proxyState.finishedAt=Date.now(); return; }
     if(!working.length) log(s,'Warn','No working SOCKS5 verified — tabs will use your local IP (same for all tabs). Add your own in Network tab → My Proxies (add a proxy with the form).');
@@ -1645,12 +1946,13 @@ async function startEngine(s){
   for(const t of s.tabs){
     resetTabSchedule(s,t);
     t._chrOpening=false; t._chrOpenQueued=false; t._chrDead=false;
-    t.status='LOADING'; t.chrError=''; t.chrErrorText=''; t.httpStatus=0; t.chrErrAt=0; t._chrRetries=0; t.retryAt=0; delete t.finalUrl;
+    t.status='LOADING'; t.chrError=''; t.chrErrorText=''; t.httpStatus=0; t.chrErrAt=0; t._chrRetries=0; t.retryAt=0; t._aiLoadedAt=Date.now(); delete t.finalUrl;
     t.chrReadyAt=Date.now()+((t.proxy?Math.max(s._chrBoot||10000,25000):(s._chrBoot||10000)));
     if(s._chrMode){ ensureChromium(s,t,{force:true}); } else { loadTab(s,t); }
   }
   if(s.config.enableProxy) fillStandby(s); // extra verified IPs -> standby pool (background)
   persistRemote(s);
+  notify('Automation started', s.tabs.length+' tab(s) · '+s.url);
 }
 function closeTab(s,t){
   t.closed=true; resetTabSchedule(s,t); t._chrCancel=(t._chrCancel||0)+1; t._chrOpening=false; t._chrOpenQueued=false;
@@ -1675,7 +1977,7 @@ function goHistory(s,t,dir){
     ensureChromium(s,t,{force:true});
   } else loadTab(s,t,{push:false});
 }
-function pauseEngine(s){ s.status='PAUSED'; log(s,'Info','Session paused'); stopEngine(s,false); save(); if(view==='monitor')render(); }
+function pauseEngine(s){ s.status='PAUSED'; log(s,'Info','Session paused'); stopEngine(s,false); save(); if(view==='monitor')render(); notify('Automation paused',s.url); }
 function stopEngine(s,saveIt=true){ s._stopReq=true;
   if(s.engineStartedAt){ s.engineLastMs=(s._runBase||0)+(Date.now()-s.engineStartedAt); s.engineStartedAt=null; }
   if(s._proxyState && !s._proxyState.finishedAt) s._proxyState.finishedAt=Date.now(); // freeze Elapsed after stop
@@ -1707,9 +2009,9 @@ setInterval(()=>{
     if(dayOk && sc.hour===d.getHours()&&sc.minute===d.getMinutes()&&!_schedRan.has(key+sc.id)){
       _schedRan.add(key+sc.id); sc.lastRunAt=now();
       const s={id:uid(),profileId:sc.profileId||S.activeProfileId||'default',userId:S.user?.uid||'demo',url:sc.url,extraUrls:sc.extraUrls||[],status:'STOPPED',createdAt:now(),updatedAt:now(),lastHeartbeat:0,
-        config:{tabCount:sc.tabCount,refreshSec:sc.refreshSec,scrollSec:sc.scrollSec,browserMode:sc.browserMode||'MOBILE',desktopMode:sc.desktopMode,randomizeIntervals:false,enableSpoofing:sc.enableSpoofing,enableProxy:sc.enableProxy,autoClick:sc.autoClick,autoPauseLowMemory:true,customJs:sc.customJs,customJsAutoReload:false,workflow:sc.workflow},
+        config:{tabCount:sc.tabCount,refreshSec:sc.refreshSec,scrollSec:sc.scrollSec,mode:sc.mode||'Manual step',mainUrl:sc.mainUrl||'',staySec:sc.staySec||10,browserMode:sc.browserMode||'MOBILE',desktopMode:sc.desktopMode,randomizeIntervals:false,enableSpoofing:sc.enableSpoofing,enableProxy:sc.enableProxy,autoClick:sc.autoClick,autoPauseLowMemory:true,customJs:sc.customJs,customJsAutoReload:false,workflow:sc.workflow},
         tabs:[],logs:[{ts:now(),label:'Schedule',message:'Started by schedule'}]};
-      S.sessions.unshift(s); save(); startEngine(s); toast('Schedule started: '+sc.url);
+      S.sessions.unshift(s); save(); startEngine(s); notify('Schedule started',sc.url);
       if(sc.runMinutes>0) setTimeout(()=>{
         if(s.status==='RUNNING'||s.status==='PAUSED'){
           log(s,'Info',`Run duration reached (${sc.runMinutes} min) — stopping`);
@@ -1725,7 +2027,8 @@ setInterval(()=>{
 document.addEventListener('change',e=>{
   const t=e.target;
   if(t.id==='pf-switch'){ S.activeProfileId=t.value; save(); render(); toast('Active profile switched'); return; }
-  if(t.dataset.set==='notifications'){ S.settings.notifications=t.checked; save(); }
+  if(t.dataset.set==='notifications'){ S.settings.notifications=t.checked; save(); if(t.checked) requestNotifPermission(); }
+  if(t.id==='pf-notif'){ const st=$('#pf-notif-status'); if(st) st.textContent=notifStatusText(); if(t.checked) requestNotifPermission(); toast(t.checked?'Notifications on':'Notifications off'); }
   if(t.dataset.step!==undefined){
     editorSteps[+t.dataset.step][t.dataset.field]=t.value;
     if(t.dataset.field==='action'){ const box=$('#steps'); if(box) box.innerHTML=editorSteps.map(stepRow).join(''); }
@@ -1748,22 +2051,27 @@ document.addEventListener('click', async e=>{
       save(); view='home'; show(); toast('Signed in as '+S.user.name); break; }
     case 'goto': view=(el.dataset.to==='sessions')?'home':el.dataset.to; render(); window.scrollTo(0,0); break;
     case 'goto-monitor': view='monitor'; render(); break;
-    case 'new-session': editing=null; editorSteps=[{id:uid(),action:'SMART_SCROLL',target:'',value:'600',optional:false}]; view='editor'; render(); break;
-    case 'edit-session': { const s=sessById(); editing=s; editorSteps=JSON.parse(JSON.stringify(s.config.workflow||[])); view='editor'; render(); break; }
+    case 'new-session': editing=null; editorMode='Manual step'; editorMainUrl=''; editorSteps=[]; view='editor'; render(); break;
+    case 'edit-session': { const s=sessById(); editing=s; editorMode=s.config.mode||'Manual step'; editorMainUrl=s.config.mainUrl||''; editorSteps=JSON.parse(JSON.stringify(s.config.workflow||[])); view='editor'; render(); break; }
     case 'tabs-plus': { const n=$('#tabcount'); n.textContent=+n.textContent+1; break; }
     case 'tabs-minus': { const n=$('#tabcount'); n.textContent=Math.max(1,+n.textContent-1); break; }
-    case 'step-add': editorSteps.push({id:uid(),action:'AUTO_CLICK',target:'',value:'',optional:false}); render(); break;
+     case 'step-add': editorSteps.push({id:uid(),action:'CLICK',target:'',value:'',optional:false}); render(); break;
     case 'step-del': editorSteps.splice(+el.dataset.i,1); render(); break;
     case 'step-up': { const i=+el.dataset.i; if(i>0)[editorSteps[i-1],editorSteps[i]]=[editorSteps[i],editorSteps[i-1]]; render(); break; }
     case 'step-down': { const i=+el.dataset.i; if(i<editorSteps.length-1)[editorSteps[i+1],editorSteps[i]]=[editorSteps[i],editorSteps[i+1]]; render(); break; }
     case 'save-session': {
       const url=normalizeUrl($('#f-url').value.trim());
       if(!url) return toast('Add a URL');
-      if(!editorSteps.length) return toast('Add at least one workflow step');
+      const mode=$('#f-preset')?.value||'Manual step';
+      if(mode==='Manual step' && !editorSteps.length) return toast('Add at least one workflow step');
+      const mainUrl=mode==='URL Killer'?normalizeUrl(($('#f-mainurl')?.value||'').trim()):'';
+      if(mode==='URL Killer' && !mainUrl) return toast('Add the Main URL (real destination)');
       const cfg={tabCount:+$('#tabcount').textContent,refreshSec:+$('#f-refresh').value||30,scrollSec:+$('#f-scroll').value||10,
+        mode,mainUrl,staySec:+$('#f-staysec')?.value||10,
+        ukAdblock:$('#f-uk-adblock')?.checked??true,ukPopups:$('#f-uk-popups')?.checked??true,ukDownloads:$('#f-uk-downloads')?.checked??true,ukStuckSec:+$('#f-uk-stuck')?.value||20,
         browserMode:$('#f-mode').value,desktopMode:$('#f-mode').value==='DESKTOP',
-        enableSpoofing:$('#f-enableSpoofing').checked,enableProxy:$('#f-enableProxy').checked,autoClick:$('#f-autoClick').checked,
-        randomizeIntervals:false,autoPauseLowMemory:$('#f-autoPauseLowMemory').checked,
+         enableSpoofing:$('#f-enableSpoofing')?.checked??false,enableProxy:$('#f-enableProxy')?.checked??false,autoClick:false,
+         randomizeIntervals:false,autoPauseLowMemory:$('#f-autoPauseLowMemory')?.checked??false,
         customJs:$('#f-customjs').value,customJsAutoReload:$('#f-customjsauto').checked,workflow:editorSteps};
       const extra=[]; // single target URL only
       if(editing?.id){ const s=sessById(); Object.assign(s,{url,extraUrls:extra,config:cfg,updatedAt:now()}); if(s.status==='RUNNING'){stopEngine(s,false); s.tabs=[]; startEngine(s);} }
@@ -1816,8 +2124,12 @@ document.addEventListener('click', async e=>{
       toast(n?`Scrolled ${n} tab(s) down`:'No live tabs to scroll'); break; }
     case 'start-session': { const s=sessById(); startEngine(s); render(); break; }
     case 'pause-session': { const s=sessById(); pauseEngine(s); render(); break; }
-    case 'stop-session': { const s=sessById(); s.status='STOPPED'; log(s,'Info','Session stopped'); stopEngine(s); render(); break; }
+    case 'stop-session': { const s=sessById(); s.status='STOPPED'; log(s,'Info','Session stopped'); stopEngine(s); render(); notify('Automation stopped',s.url); break; }
     case 'pick-tab': activeTabId=id; view='tabdetail'; render(); window.scrollTo(0,0); break; // Browser Tabs at the TOP
+    case 'tab-translate': { const s2=S.sessions.find(x=>x.tabs?.some(tb=>tb.tabId===id))||S.sessions.find(x=>x.id===monitorId);
+      const tb=s2?.tabs.find(x=>x.tabId===id)||s2?.tabs[0]; if(!tb) break;
+      monitorId=s2.id; activeTabId=tb.tabId; view='tabdetail'; render();
+      await translateTab(s2,tb); break; }
     case 'tab-detail': view='tabdetail'; render(); break;
     case 'fs-open': openFullscreen(activeTabId || S.sessions.find(x=>x.id===monitorId)?.tabs?.[0]?.tabId); break;
     case 'fs-close': closeFullscreen(); break;
@@ -1893,9 +2205,11 @@ document.addEventListener('click', async e=>{
     case 'sc-tabs-minus': { const n=$('#sc-tabs'); if(n) n.textContent=Math.max(1,+n.textContent-1); break; }
     case 'save-schedule': {
       const [h,mi]=($('#sc-time').value||'09:00').split(':').map(Number);
-      const presetKey=$('#sc-preset')?.value||'';
-      const wf=presetKey&&PRESETS[presetKey]?PRESETS[presetKey].map(([action,target,value])=>({id:uid(),action,target,value,optional:false})):[{id:uid(),action:'DISMISS_POPUPS',target:'',value:'',optional:false}];
-      S.schedules.unshift({id:uid(),profileId:S.activeProfileId||'default',url:normalizeUrl($('#sc-url').value||'https://example.com'),extraUrls:[],
+      const mode=$('#sc-preset')?.value||'Manual step';
+      const mainUrl=mode==='URL Killer'?normalizeUrl(($('#sc-mainurl')?.value||'').trim()):'';
+      if(mode==='URL Killer' && !mainUrl) return toast('Add the Main URL for URL Killer');
+      const wf=[];
+      S.schedules.unshift({id:uid(),profileId:S.activeProfileId||'default',url:normalizeUrl($('#sc-url').value||'https://example.com'),extraUrls:[],mode,mainUrl,staySec:10,
         tabCount:Math.max(1,parseInt($('#sc-tabs')?.textContent||'1',10)),runMinutes:Math.max(0,parseInt($('#sc-duration')?.value||'0',10)),
         refreshSec:+$('#sc-refresh')?.value||30,scrollSec:+$('#sc-scroll')?.value||10,
         hour:h,minute:mi,repeat:$('#sc-repeat').value,daysOfWeek:[1,2,3,4,5],enabled:true,createdAt:now(),lastRunAt:0,workflow:wf,
@@ -1905,57 +2219,6 @@ document.addEventListener('click', async e=>{
     case 'toggle-schedule': { const sc=S.schedules.find(x=>x.id===id); sc.enabled=!sc.enabled; save(); render(); break; }
     case 'delete-schedule': if(confirm('Delete Schedule?')){ S.schedules=S.schedules.filter(x=>x.id!==id); save(); render(); } break;
     case 'selftest': { el.disabled=true; el.textContent='Testing…'; await runSelfTest(); el.disabled=false; el.innerHTML=LI('play',14)+' Run Self-Test (all functions)'; break; }
-    case 'ws-fetch': { const token=($('#ws-token')?.value||'').trim(); S.webshareToken=token;
-      const res=$('#ws-result'); if(!token){ if(res) res.textContent='⚠️ Paste your Webshare API token first'; break; }
-      if(res) res.textContent='Contacting Webshare…'; toast('Fetching proxies from Webshare…');
-      const out=await apiLong('/v1/proxies/webshare',{method:'POST',body:JSON.stringify({token})},30000);
-      if(!out||!out.ok){ S.webshareLast='❌ '+((out&&out.error)||'Webshare request failed'); save(); if(res) res.textContent=S.webshareLast; toast(S.webshareLast); break; }
-      const list=out.list||[];
-      if(!list.length){ S.webshareLast='No proxies found on this Webshare account'; save(); if(res) res.textContent=S.webshareLast; toast(S.webshareLast); break; }
-      snapshotPx();
-      S.myProxies=S.myProxies||[];
-      const keyId=wsKeyId(token);
-      const byKey=new Map(S.myProxies.map(p=>[p.host+':'+p.port,p])); let n=0, u=0, kept=0;
-      for(const x of list){ const k=x.host+':'+x.port; const ex=byKey.get(k);
-        const creds={username:x.username||'', password:x.password||''};
-        const credsDiffer=!!ex&&(ex.username!==creds.username||ex.password!==creds.password);
-        // A different Webshare key can return the SAME host:port with a DIFFERENT
-        // login (shared IP pool). Never overwrite a working old login: keep it
-        // and add the new one as a separate entry.
-        if(ex&&credsDiffer){
-          const np={name:'Webshare '+(x.country&&x.country!=='ZZ'?x.country+' ':'')+(n+1)+' (new key)', protocol:'socks5', host:x.host, port:x.port, ...creds, country:x.country||'ZZ', wsId:keyId};
-          S.myProxies.push(np); n++; kept++; continue; }
-        if(ex){ // same account: refresh credentials/test state so a wrong password gets fixed
-          const changed=ex.username!==creds.username||ex.password!==creds.password||ex.protocol!=='socks5';
-          ex.username=creds.username; ex.password=creds.password; ex.protocol='socks5'; ex.wsId=keyId; ex.country=x.country||ex.country||'ZZ'; ex.enabled=true; delete ex.ipAuth;
-          if(changed){ ex.exitIp=null; delete ex.testedError; delete ex.testedHint; delete ex.detectState; delete ex.detectAck; delete ex.detectUrl; delete ex.detectedAt; delete ex.detectSnippet; delete ex.detectError; u++; }
-          continue; }
-        const np={name:'Webshare '+(x.country&&x.country!=='ZZ'?x.country+' ':'')+(n+1), protocol:'socks5', host:x.host, port:x.port, ...creds, country:x.country||'ZZ', wsId:keyId};
-        S.myProxies.push(np); byKey.set(k,np); n++; }
-      S.webshareLast='✅ '+list.length+' prox'+(list.length===1?'y':'ies')+' from Webshare'+(n?' · '+n+' new added to the Vault':'')+(u?' · '+u+' credentials refreshed':'')+(kept?' · '+kept+' old login'+(kept===1?'':'s')+' kept (same IP, different key)':'')+(!n&&!u?' · all already up to date':'');
-      save(); render(); toast(String(S.webshareLast||'').replace('✅ ',''));
-      if(n+u>0){ // auto-test the fetched proxies right away (incl. SOCKS5 -> HTTP fallback)
-        const keys=new Set(list.map(x=>x.host+':'+x.port));
-        const target=(S.myProxies||[]).filter(p=>keys.has(p.host+':'+p.port));
-        toast('Testing '+target.length+' fetched proxies…');
-        const {okN,total:tt}=await testProxyList(target);
-        S.webshareLast += ' · tested: '+okN+'/'+tt+' working';
-        save(); render(); toast(String(S.webshareLast||'').replace('✅ ',''));
-        const r2=$('#ws-result'); if(r2) r2.innerHTML=fmtLive(S.webshareLast);
-      }
-      break; }
-    case 'fp-load': { const cc=($('#fp-country')?.value||'').trim().toUpperCase(); const n=Math.max(1,Math.min(60,+($('#fp-limit')?.value||20)));
-      S.freeCountry=cc; S.freeLimit=n;
-      const res=$('#fp-result'); if(res) res.textContent='Loading from iplocate list…';
-      const list=await apiLong('/v1/proxies/live?country='+encodeURIComponent(cc),{},30000)||[];
-      S.freeProxies=list.slice(0,n).map(x=>({host:x.host,port:x.port,country:x.country||'ZZ',protocol:x.protocol||'SOCKS5'}));
-      save(); render(); toast(S.freeProxies.length+' proxies loaded'); break; }
-    case 'fp-import': { const list=S.freeProxies||[]; if(!list.length){ toast('Load the list first'); break; }
-      const seen=new Set((S.myProxies||[]).map(p=>p.host+':'+p.port)); let n=0;
-      snapshotPx();
-      for(const x of list){ const k=x.host+':'+x.port; if(seen.has(k)) continue; seen.add(k);
-        S.myProxies.push({name:'Free '+x.host.split('.').slice(0,3).join('.'),protocol:'socks5',host:x.host,port:x.port,username:'',password:'',country:x.country||'ZZ'}); n++; }
-      save(); toast(n+' free proxies added to the Vault'); view='proxies'; render(); window.scrollTo(0,0); break; }
     case 'goto-proxies': view='proxies'; render(); window.scrollTo(0,0); break;
     case 'px-toggle': { const p=(S.myProxies||[])[+el.dataset.i]; if(p){ p.enabled=p.enabled===false?true:false; save(); render(); toast((p.name||p.host)+(p.enabled?' enabled':' disabled')); } break; }
     case 'px-test-all': { const list=S.myProxies||[]; if(!list.length){ toast('Add a proxy first'); break; }
@@ -2012,23 +2275,6 @@ document.addEventListener('click', async e=>{
       set('#px-dns',p.dns||'proxy');
       document.querySelector('[data-act="px-save"]')?.scrollIntoView({block:'center',behavior:'smooth'});
       toast('Editing '+(p.name||p.host)+' — check the password, then press Save Proxy'); break; }
-    case 'ws-import-paste': { const txt=$('#ws-paste')?.value||''; const parsed=parseProxies(txt); const res=$('#ws-result');
-      if(!parsed.length){ if(res) res.textContent='⚠️ Nothing parsed — use ip:port:username:password per line'; toast('⚠️ Nothing parsed'); break; }
-      snapshotPx();
-      S.myProxies=S.myProxies||[];
-      const keyId=wsKeyId(S.webshareToken||'');
-      const byKey=new Map(S.myProxies.map(p=>[p.host+':'+p.port,p])); let n=0, u=0, kept=0;
-      for(const x of parsed){ const k=x.host+':'+x.port; const ex=byKey.get(k);
-        if(ex&&(ex.username!==(x.username||'')||ex.password!==(x.password||''))){
-          const np={name:'Webshare '+(n+1)+' (new login)', protocol:'socks5', host:x.host, port:x.port, username:x.username||'', password:x.password||'', country:'ZZ', wsId:keyId};
-          S.myProxies.push(np); n++; kept++; continue; }
-        if(ex){ const changed=ex.username!==(x.username||'')||ex.password!==(x.password||'');
-          ex.username=x.username||''; ex.password=x.password||''; ex.wsId=keyId; ex.enabled=true; delete ex.ipAuth;
-          if(changed){ ex.exitIp=null; delete ex.testedError; delete ex.testedHint; delete ex.detectState; delete ex.detectAck; delete ex.detectUrl; delete ex.detectedAt; delete ex.detectSnippet; delete ex.detectError; u++; } continue; }
-        const np={name:'Webshare '+(x.country&&x.country!=='ZZ'?x.country+' ':'')+(n+1), protocol:'socks5', host:x.host, port:x.port, username:x.username||'', password:x.password||'', country:'ZZ', wsId:keyId};
-        S.myProxies.push(np); byKey.set(k,np); n++; }
-      S.webshareLast='✅ '+parsed.length+' pasted proxies read'+(n?' · '+n+' new added to the Vault':'')+(u?' · '+u+' credentials refreshed':'')+(kept?' · '+kept+' old login'+(kept===1?'':'s')+' kept (same IP, different login)':'')+(!n&&!u?' · nothing new':'') ;
-      save(); render(); toast(String(S.webshareLast||'').replace('✅ ','')); break; }
     case 'px-save': { const p=gatherPxForm(); if(!p){ toast('⚠️ Enter a valid Server and Port'); break; }
       if(_pxLastTest && _pxLastTest.key===proxyCanonical(p)){ p.exitIp=_pxLastTest.ip; p.latencyMs=_pxLastTest.latencyMs; p.testedAt=Date.now(); }
       S.myProxies=S.myProxies||[];
@@ -2041,7 +2287,7 @@ document.addEventListener('click', async e=>{
         toast('Saved — testing proxy…');
         const ok=await apiLong('/v1/proxies/probe',{method:'POST',body:JSON.stringify({candidates:[{protocol:p.protocol,host:p.host,port:p.port,username:p.username||'',password:p.password||''}]})},20000);
         const x=(ok||[])[0];
-        if(!applyProbeOk(p,x)){ p.testedError=(x&&x.error)||'failed'; if(/auth|407/i.test(p.testedError)) p.testedHint=await wsCredHint(p); }
+        if(!applyProbeOk(p,x)){ p.testedError=(x&&x.error)||'failed'; }
         save();
       }
       toast(p.exitIp?('Proxy saved & working (exit '+p.exitIp+')'):('Proxy saved but the test failed — it will not be assigned'));
@@ -2053,15 +2299,14 @@ document.addEventListener('click', async e=>{
       if(x&&x.ok&&x.ip){ if(x.protocol) p.protocol=x.protocol; if(x.noAuth){ p.username=''; p.password=''; p.ipAuth=true; } _pxLastTest={key:proxyCanonical(p),ip:x.ip,latencyMs:x.latencyMs,noAuth:!!x.noAuth}; if(res)res.innerHTML=CHK(12)+' Connected! Exit IP: <b>'+esc(x.ip)+'</b> · '+x.latencyMs+' ms'+(x.noAuth?' · via IP authorization (no password needed)':'')+(x.protocol&&x.protocol!=='socks5'?' · via HTTP':'')+' — now press Save'; }
       else { const err=(x&&x.error)||'no response';
         if(res)res.innerHTML='❌ Failed: '+esc(err)+'<br><span class="muted">Sent username <b>'+esc(p.username||'(empty)')+'</b> with a <b>'+String(p.password||'').length+'-character</b> password.</span>';
-        if(/auth|407/i.test(err)){ const hint=await wsCredHint(p); if(hint&&res) res.innerHTML+='<br><span class="muted">🔎 '+esc(hint)+'</span>'; }
       }
       break; }
     case 'px-test-one': { const p=(S.myProxies||[])[+el.dataset.i]; if(!p)break; toast('Testing '+p.host+':'+p.port+'…');
       const ok=await apiLong('/v1/proxies/probe',{method:'POST',body:JSON.stringify({candidates:[{protocol:p.protocol,host:p.host,port:p.port,username:p.username||'',password:p.password||''}]})},20000);
       const x=(ok||[])[0];
       if(applyProbeOk(p,x)){ toast('Exit IP '+x.ip+(x.noAuth?' (IP-authorized — no password needed)':'')); }
-      else { p.testedError=(x&&x.error)||'failed'; p.exitIp=null; if(/auth|407/i.test(p.testedError)) p.testedHint=await wsCredHint(p);
-        toast(p.testedError==='proxy authentication failed' ? '❌ Username/password rejected by the proxy — recopy the password (Webshare: Password column) or use Fetch my 10 proxies' : '❌ Test failed: '+p.testedError); }
+      else { p.testedError=(x&&x.error)||'failed'; p.exitIp=null;
+        toast(p.testedError==='proxy authentication failed' ? '❌ Username/password rejected by the proxy — check the username and password' : '❌ Test failed: '+p.testedError); }
       save(); render(); break; }
     case 'px-stay': { const p=(S.myProxies||[])[+el.dataset.i]; if(!p) break;
       p.detectAck=true; save(); render(); toast('Stay Proxy — 4 options restored; DETECTED mark stays until a clean check'); break; }
@@ -2111,7 +2356,9 @@ document.addEventListener('click', async e=>{
       const txt=$('#wg-conf').value; const ok=['[Interface]','PrivateKey','Address','[Peer]','PublicKey','Endpoint'].every(k=>txt.includes(k));
       $('#wg-result').textContent = ok?'WireGuard .conf imported ✓ (native GoBackend would start it)':'Invalid WireGuard config: missing '+['[Interface]','PrivateKey','Address','[Peer]','PublicKey','Endpoint'].filter(k=>!txt.includes(k)).join(', ');
       if(ok){ S.vpn.customWg=txt; save(); } break; }
-    case 'save-profile': S.settings={theme:$('#pf-theme').value,defaultTabs:+$('#pf-tabs').value||2,defaultRefreshSec:+$('#pf-refresh').value||30,defaultScrollSec:+$('#pf-scroll').value||10,preferredProxyCountry:$('#pf-country').value,notifications:$('#pf-notif').checked}; save(); show(); toast('Settings saved'); break;
+    case 'save-profile': { const on=$('#pf-notif')?.checked??true;
+      S.settings={theme:'dark',defaultTabs:+$('#pf-tabs')?.value||2,defaultRefreshSec:+$('#pf-refresh')?.value||30,defaultScrollSec:+$('#pf-scroll')?.value||10,notifications:on};
+      save(); if(on) requestNotifPermission(); show(); notify('Settings saved',on?'Notifications on':'Notifications off'); break; }
     case 'export-backup': {
       const blob=new Blob([JSON.stringify({sessions:S.sessions,schedules:S.schedules,settings:S.settings,exportedAt:new Date().toISOString()},null,2)],{type:'application/json'});
       const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='autopilot-backup.json'; a.click(); toast('Backup exported'); break; }
@@ -2290,13 +2537,14 @@ async function handleTabProxyDetected(s,t,info){
         t.chrReadyAt=Date.now()+Math.max(s._chrBoot||10000,25000);
         s._workingProxies=[...(s._workingProxies||[]).filter(x=>proxyCanonical(x)!==oldKey),{...t.proxy,ip:t.exitIp}];
         log(s,'Proxy',`Tab ${t.tabIndex+1}: auto-switched to clean proxy ${t.proxyHost}${t.exitIp?' (exit '+t.exitIp+')':''}`);
-        save(); toast('Proxy flagged on Tab '+(t.tabIndex+1)+' — switched to '+t.proxyHost+' automatically');
+        save(); notify('Proxy flagged — switched', 'Tab '+(t.tabIndex+1)+' → '+t.proxyHost+' automatically');
         if(view==='monitor'||(view==='tabdetail'&&!isFsOpen())) render();
         ensureChromium(s,t,{force:true});
         return;
       }
     } else if(first){
       log(s,'Proxy',`Tab ${t.tabIndex+1}: no clean proxy left for this site — add more proxies or use Direct/Rotate`);
+      notify('No clean proxy left', 'Add more proxies or use Direct/Rotate');
     }
   }
   save();
@@ -2470,8 +2718,12 @@ async function runSelfTest(){
   row('Workflow engine (11 actions)', typeof execStep==='function'&&WORKFLOW_ACTIONS.length===11, WORKFLOW_ACTIONS.map(a=>a[0]).join(', '));
   const passed=rows.filter(r=>r.ok).length;
   if(box) box.innerHTML+=`<p style="margin-top:10px"><b>${passed}/${rows.length} checks passed</b></p>`;
-  // machine-readable marker for automated e2e (jsdom/headless)
-  const pre=document.createElement('pre'); pre.id='selftest-report'; pre.textContent=JSON.stringify({passed,total:rows.length,rows}); document.body.appendChild(pre);
+  notify('Self-test finished', passed+'/'+rows.length+' checks passed');
+  // machine-readable marker for automated e2e (jsdom/headless) — kept hidden so the
+  // long JSON line never widens the viewport or dumps text on screen
+  document.getElementById('selftest-report')?.remove();
+  const pre=document.createElement('pre'); pre.id='selftest-report'; pre.hidden=true; pre.style.display='none';
+  pre.textContent=JSON.stringify({passed,total:rows.length,rows}); document.body.appendChild(pre);
   return {passed,total:rows.length,rows};
 }
 function fmtDur(ms){ ms=Math.max(0,ms||0); const s=Math.floor(ms/1000), h=Math.floor(s/3600), m=Math.floor((s%3600)/60), ss=s%60;
@@ -2504,8 +2756,20 @@ function tabStatusText(s,tb,nowT){
   if(s.status==='PAUSED') return 'Paused';
   return 'Stopped';
 }
+let _lowMemCheckAt=0;
+function checkLowMemoryPause(){
+  if(Date.now()-_lowMemCheckAt<10000) return; _lowMemCheckAt=Date.now();
+  const dm=typeof navigator!=='undefined'?Number(navigator.deviceMemory||0):0;
+  const pm=(typeof performance!=='undefined'&&performance.memory)||null;
+  const heapHigh=!!(pm&&pm.totalJSHeapSize&&pm.usedJSHeapSize/pm.totalJSHeapSize>0.9);
+  if(!(dm>0&&dm<=2)&&!heapHigh) return;
+  for(const s of S.sessions){
+    if(s.status==='RUNNING'&&s.config.autoPauseLowMemory){ pauseEngine(s); notify('Low memory — paused',s.url); }
+  }
+}
 function updateCountdowns(){
   const nowT=Date.now();
+  checkLowMemoryPause();
   const pe=document.getElementById('px-live-elapsed');
   if(pe){ const s0=S.sessions.find(x=>x._proxyState); if(s0){ const ps=s0._proxyState; pe.textContent=Math.round(((ps.finishedAt||nowT)-ps.startedAt)/1000); } }
   const sr=document.getElementById('st-refresh');
@@ -2547,8 +2811,8 @@ function boot(){
   setTimeout(()=>{
     $('#splash').classList.add('hidden'); $('#app').classList.remove('hidden');
     view = !S.onboarding_complete ? 'gate' : !S.user ? 'login' : 'home';
-    // deep links: #proxies, #schedules, #vpn, #tests, #profiles, #profile, #home (old #sessions goes Home)
-    const applyHash=()=>{ const raw=(location.hash||'').replace(/^#/,''); const h=raw==='sessions'?'home':raw; if(['home','schedules','vpn','proxies','tests','profiles','profile','devices'].includes(h)){ view=h; render(); window.scrollTo(0,0); } };
+    // deep links: #proxies, #schedules, #tests, #profiles, #profile, #home (old #sessions goes Home)
+    const applyHash=()=>{ const raw=(location.hash||'').replace(/^#/,''); const h=raw==='sessions'?'home':raw; if(['home','schedules','proxies','tests','profiles','profile','devices'].includes(h)){ view=h; render(); window.scrollTo(0,0); } };
     applyHash(); window.addEventListener('hashchange', applyHash);
     render();
     if(/[?&]selftest=1/.test(location.search)){ setTimeout(()=>runSelfTest(),300); }

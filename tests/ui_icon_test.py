@@ -32,7 +32,7 @@ ev("localStorage.setItem('autopilot_clone_v1', "+json.dumps(json.dumps(state))+"
 ev("location.href='http://127.0.0.1:8787/?t=icons2#home'; true")
 time.sleep(3.2)
 ev("window.__errs=[]; window.addEventListener('error',e=>window.__errs.push(String(e.message))); true")
-for v in ['home','profiles','tests','proxies','profile','devices','vpn','schedules','editor']:
+for v in ['home','profiles','tests','proxies','profile','devices','schedules','editor']:
     d=view_state(v)
     emo=[m.group(0) for m in EMO.finditer(d['body'])]
     check(v+': renders Lucide SVGs and no emoji icons', d['svgs']>0 and not emo and d['errs']==[], {'svgs':d['svgs'],'emoji':emo,'errs':d['errs']})

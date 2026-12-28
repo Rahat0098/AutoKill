@@ -71,6 +71,7 @@ function send(req, res, code, obj, type='application/json') {
 }
 // simple per-IP rate limit for expensive/sensitive routes
 const _rl = new Map();
+const _trCache = new Map();
 function rateOk(req){
   const ip = req.socket.remoteAddress || 'unknown'; const k = ip;
   const now = Date.now(); const w = _rl.get(k);
@@ -346,19 +347,31 @@ const server = http.createServer(async (req,res) => {
         return send(req,res,200,{ok:!!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip), ip});
       } catch(e) { return send(req,res,200,{ok:false,error:'lookup failed'}); }
     }
-    if (p==='/v1/proxies/webshare' && req.method==='POST') {
-      // Webshare: user's own API token (free plan = 10 datacenter proxies, 1 GB/month, HTTP+SOCKS5 on the same port)
+    if (p==='/v1/translate' && req.method==='POST') {
       const b = await readBody(req);
-      let token = String(b.token||'').trim().replace(/^["'<>]+|["'<>]+$/g,'');
-      const dm = token.match(/\/proxy\/list\/download\/([^\/?#]+)/); if (dm) token = dm[1];
-      if (!/^[A-Za-z0-9._-]{8,200}$/.test(token)) return send(req,res,400,{ok:false,error:'Paste your Webshare API token (Dashboard -> Settings -> API)'});
+      const text = String(b.text||'').replace(/\s+/g,' ').trim().slice(0,1400);
+      const target = /^(bn|en|hi|es|fr|de|ar|ru|zh-CN|ja|ko|pt|ur)$/.test(String(b.target||'bn')) ? String(b.target) : 'bn';
+      if (!text) return send(req,res,400,{ok:false,error:'No text to translate'});
       try {
-        const r = await fetch('https://proxy.webshare.io/api/v2/proxy/list/?mode=direct&page=1&page_size=30', { headers: { Authorization: 'Token '+token, Accept: 'application/json' }, signal: AbortSignal.timeout(15000) });
-        if (!r.ok) return send(req,res,200,{ok:false,error: r.status===401 ? 'Invalid API token - copy it again from the Webshare Dashboard -> Settings -> API' : 'Webshare API HTTP '+r.status});
-        let d; try { d = JSON.parse(await r.text()); } catch { return send(req,res,200,{ok:false,error:'Unexpected response from Webshare'}); }
-        const list = (d.results||[]).filter(x=>x&&x.proxy_address&&x.port).map(x=>({host:x.proxy_address, port:+x.port, username:x.username||'', password:x.password||'', country:(x.country_code||'ZZ').toUpperCase(), valid:x.valid!==false, city:x.city_name||''}));
-        return send(req,res,200,{ok:true,total:d.count||list.length,list});
-      } catch(e) { return send(req,res,200,{ok:false,error:'Webshare request failed: '+String(e.message||e).slice(0,120)}); }
+        const chunks = text.match(/[\s\S]{1,450}(?:\s|$)/g) || [text];
+        const out=[], cache=_trCache; let detected='';
+        for (const chunk of chunks.slice(0,3)) {
+          const key = target+'|'+chunk;
+          let val = cache.get(key);
+          if (!val) {
+            const u = 'https://api.mymemory.translated.net/get?q='+encodeURIComponent(chunk)+'&langpair=autodetect|'+encodeURIComponent(target);
+            const r = await fetch(u, {signal: AbortSignal.timeout(12000)});
+            const d = await r.json();
+            const t = String(d?.responseData?.translatedText||'');
+            if (!t || /MYMEMORY WARNING|QUERY LENGTH LIMIT/i.test(t)) throw new Error('translation service limit');
+            val = {text:t, detected:String(d?.responseData?.detectedLanguage||'')};
+            cache.set(key,val);
+            if (cache.size>400) cache.delete(cache.keys().next().value);
+          }
+          out.push(val.text); if (val.detected) detected=val.detected;
+        }
+        return send(req,res,200,{ok:true,original:text,translated:out.join(' '),detected});
+      } catch(e) { return send(req,res,200,{ok:false,error:'Translation unavailable: '+String(e.message||e).slice(0,100),original:text}); }
     }
     if (p==='/v1/proxies/live' && req.method==='GET') {
       const cc = (url.searchParams.get('country')||'').toUpperCase();

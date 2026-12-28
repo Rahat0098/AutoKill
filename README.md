@@ -46,7 +46,6 @@ python3 tests/ui_timing_ui_test.py
 python3 tests/ui_recover_test.py
 python3 tests/ui_race_guard_test.py
 python3 tests/ui_vault_test.py
-python3 tests/ui_webshare_keep_test.py
 python3 tests/ui_icon_test.py
 python3 tests/ui_check_icon_test.py
 ```
@@ -58,14 +57,19 @@ They use **test-only dummy credentials**; no real proxy logins are stored in thi
 - **Refresh always re-opens the configured target URL.** Each tab keeps a fixed `targetUrl`
   (`tabTarget()`); a smart-link redirect only updates `t.url` for display. Manual navigation
   (address bar / link click) updates `targetUrl`.
-- **Proxy Vault never overwrites a working login.** Importing proxies from a different
-  Webshare key (same `host:port`, different credentials) keeps the old entry and adds the new
-  one separately; `px-restore` dedupes by `host:port|username|password`.
+- **Proxy Vault never overwrites a working login.** Bulk import keeps existing logins and
+  adds different credentials for the same `host:port` as a separate entry;
+  `px-restore` dedupes by `host:port|username|password`.
 - **Dead proxies rotate automatically.** Proxy connection errors mark the Vault entry failed
   and switch the tab to another proxy; only when nothing is left does the tab fall back to the
   local IP (with a warning).
 - **Exact intervals.** Refresh/scroll timers fire at the configured seconds (no randomization)
   and are re-anchored after each action completes.
+- **Three workflow modes** (`config.mode`): `Manual step` (user-built steps only, no built-ins),
+  `AI automation` (DOM heuristic human-like scan/scroll/download + popup close + ad click ~8s
+  before refresh), and `URL Killer` (Main URL + stay timer; no refresh/scroll timers — scored
+  path discovery, ad/overlay blocking, countdown/meta-refresh handling, `window.open` capture,
+  download buttons and stuck-recovery direct jump to Main URL, then restart chain).
 - **Stale state is sanitized on load.** `RUNNING`/`PAUSED` sessions become `STOPPED`, stale
   `LOADING` tabs become `IDLE`, runtime flags and timers are cleared.
 - **UI conventions.** English strings only, no visible "Chromium" wording, Lucide SVG icons
