@@ -64,6 +64,16 @@ and loads the shared UI assets. Full native automation still requires publishing
 signed `AutoKill Android Browser Engine` companion and implementing the Binder/AIDL
 bridge described in [`docs/AUTOKILL-ANDROID-PORT.md`](docs/AUTOKILL-ANDROID-PORT.md).
 
+On a desktop build machine:
+
+```bash
+cd android
+gradle wrapper --gradle-version 8.7
+./gradlew assembleDebug
+```
+
+The APK will be written to `android/app/build/outputs/apk/debug/app-debug.apk`.
+
 ## Behaviour that must not regress
 
 - **Refresh always re-opens the configured target URL.** Each tab keeps a fixed `targetUrl`
