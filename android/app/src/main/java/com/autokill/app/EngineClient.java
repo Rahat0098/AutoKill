@@ -5,7 +5,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
 import android.os.Bundle;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.util.Base64;
 import android.webkit.JavascriptInterface;
 
@@ -35,8 +37,10 @@ final class EngineClient {
 
     private final Context context;
     private final Listener listener;
+    private final Handler main = new Handler(Looper.getMainLooper());
     private volatile IEngineBridge remote;
     private volatile boolean bound;
+    private int connectionGeneration;
 
     EngineClient(Context context, Listener listener) {
         this.context = context.getApplicationContext();
@@ -47,10 +51,24 @@ final class EngineClient {
         return remote != null;
     }
 
+    boolean isInstalled() {
+        try {
+            context.getPackageManager().getPackageInfo(ENGINE_PACKAGE, 0);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     void bind() {
-        if (bound) return;
+        if (remote != null) return;
+        if (bound) {
+            scheduleReconnect();
+            return;
+        }
         Intent intent = new Intent().setComponent(
                 new ComponentName(ENGINE_PACKAGE, ENGINE_SERVICE));
+        final int generation = ++connectionGeneration;
         try {
             if (android.os.Build.VERSION.SDK_INT >= 26) {
                 context.startForegroundService(intent);
@@ -66,22 +84,44 @@ final class EngineClient {
             bound = false;
         }
         notifyAvailability();
+        if (!bound) scheduleReconnect();
+        else {
+            main.postDelayed(() -> {
+                if (generation == connectionGeneration && remote == null) {
+                    unbindInternal();
+                    scheduleReconnect();
+                }
+            }, 2500L);
+        }
     }
 
     void unbind() {
-        if (!bound) return;
+        connectionGeneration++;
+        unbindInternal();
+    }
+
+    private void unbindInternal() {
         try {
-            context.unbindService(connection);
+            if (bound) context.unbindService(connection);
         } catch (Throwable ignored) {
         }
         bound = false;
         remote = null;
+        notifyAvailability();
+    }
+
+    private void scheduleReconnect() {
+        final int generation = connectionGeneration;
+        main.postDelayed(() -> {
+            if (generation == connectionGeneration && remote == null) bind();
+        }, 3000L);
     }
 
     private final ServiceConnection connection = new ServiceConnection() {
         @Override
         public void onServiceConnected(ComponentName name, IBinder service) {
             remote = IEngineBridge.Stub.asInterface(service);
+            connectionGeneration++;
             notifyAvailability();
         }
 
@@ -90,6 +130,7 @@ final class EngineClient {
             remote = null;
             bound = false;
             notifyAvailability();
+            scheduleReconnect();
         }
 
         @Override
@@ -97,13 +138,21 @@ final class EngineClient {
             remote = null;
             bound = false;
             notifyAvailability();
+            scheduleReconnect();
+        }
+
+        @Override
+        public void onBindingDied(ComponentName name) {
+            remote = null;
+            bound = false;
+            notifyAvailability();
+            scheduleReconnect();
         }
     };
 
     private void notifyAvailability() {
         if (listener != null) {
-            new android.os.Handler(android.os.Looper.getMainLooper()).post(
-                    () -> listener.onAvailabilityChanged(isConnected()));
+            main.post(() -> listener.onAvailabilityChanged(isConnected()));
         }
     }
 

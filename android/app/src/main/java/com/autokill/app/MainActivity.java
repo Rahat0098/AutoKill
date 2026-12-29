@@ -46,9 +46,15 @@ public final class MainActivity extends Activity {
             if (engineConnectionStatus != null) {
                 engineConnectionStatus.setText(available
                         ? "Android browser engine connected"
-                        : "Android browser engine is not installed or not running");
+                        : engineClient.isInstalled()
+                                ? "Browser engine installed; connecting…"
+                                : "Android browser engine is not installed");
             }
+            updateEngineButton();
             updateContinueButton();
+            if (available && web == null && continueButton != null && !isFinishing()) {
+                openSharedUi();
+            }
         });
         engineClient.bind();
         showDependencyScreen();
@@ -115,8 +121,7 @@ public final class MainActivity extends Activity {
             } else {
                 engineStatus.setText("Latest engine: " + release.version
                         + " · " + release.sizeText());
-                engineButton.setText("Download browser engine (" + release.sizeText() + ")");
-                engineButton.setEnabled(true);
+                updateEngineButton(release);
             }
         });
     }
@@ -139,13 +144,46 @@ public final class MainActivity extends Activity {
     }
 
     private void checkEngineConnection() {
-        if (engineClient != null) engineClient.bind();
+        if (engineClient != null) {
+            if (engineClient.isInstalled()) {
+                if (engineConnectionStatus != null
+                        && !engineClient.isConnected()) {
+                    engineConnectionStatus.setText("Browser engine installed; connecting…");
+                }
+                engineClient.bind();
+            } else if (engineConnectionStatus != null) {
+                engineConnectionStatus.setText("Android browser engine is not installed");
+            }
+        }
         if (engineConnectionStatus != null) {
             engineConnectionStatus.setText(engineClient != null && engineClient.isAvailable()
                     ? "Android browser engine connected"
-                    : "Android browser engine is not installed or not running");
+                    : engineClient != null && engineClient.isInstalled()
+                            ? "Browser engine installed; connecting…"
+                            : "Android browser engine is not installed");
         }
+        updateEngineButton();
         updateContinueButton();
+    }
+
+    private void updateEngineButton() {
+        updateEngineButton(engineRelease);
+    }
+
+    private void updateEngineButton(EngineInstaller.Release release) {
+        if (engineButton == null) return;
+        if (engineClient != null && engineClient.isConnected()) {
+            engineButton.setText("Browser engine connected");
+            engineButton.setEnabled(false);
+        } else if (engineClient != null && engineClient.isInstalled()) {
+            engineButton.setText("Reconnect browser engine");
+            engineButton.setEnabled(true);
+            engineButton.setOnClickListener(v -> checkEngineConnection());
+        } else if (release != null) {
+            engineButton.setText("Download browser engine (" + release.sizeText() + ")");
+            engineButton.setEnabled(true);
+            engineButton.setOnClickListener(v -> downloadEngine());
+        }
     }
 
     private boolean shizukuGranted() {
