@@ -41,13 +41,15 @@ jobs:
         with:
           gradle-version: "8.7"
 
-      - name: Build AutoKill debug APK
+      - name: Build AutoKill debug APKs
         run: gradle --no-daemon -p android assembleDebug
 
-      - name: Upload APK
+      - name: Upload controller and engine APKs
         uses: actions/upload-artifact@v4
         with:
           name: AutoKill-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: |
+            android/app/build/outputs/apk/debug/app-debug.apk
+            android/engine/build/outputs/apk/debug/engine-debug.apk
           if-no-files-found: error
           retention-days: 30

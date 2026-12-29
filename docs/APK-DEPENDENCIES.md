@@ -2,11 +2,12 @@
 
 ## Important architecture decision
 
-The current repository is a web clone, not an Android Gradle project. A small Android
-APK cannot download and launch the desktop Node.js + raw Chromium stack as if it were
-an Android library. For the native APK, use Android System WebView (or a separately
-packaged Android browser engine) and keep the Node backend on a server or replace it
-with native Kotlin services.
+The repository has two Android APK modules: a small controller and a separately
+installed browser-engine companion. The controller does not download or launch the
+desktop Node.js + raw Chromium stack as if it were an Android library. The current
+companion uses one Android System WebView worker process per tab behind a private
+Binder bridge; a later Chromium-compatible companion can implement the same
+contract for full parity.
 
 ## First-run download list for the native APK
 
@@ -35,12 +36,15 @@ tabs or inject the per-tab automation context because of Android app sandboxing.
 - Android Studio or Android SDK
 - Google login or Google Play Services for authentication
 
-Android System WebView is the smallest practical option when its WebView APIs are enough,
-but it does not provide the same raw-CDP control as this repository. For full feature
-parity, download a signed Android browser-engine companion designed for AutoPilot. It
-must expose an app-controlled bridge for isolated tabs, DOM evaluation, input, downloads,
-new-tab events, proxy routing and timezone override. Do not download an arbitrary
-desktop Chromium archive.
+Android System WebView is the smallest practical option when its WebView APIs are enough.
+The current companion gives each tab a worker process/data directory, isolates
+cookies/localStorage/IndexedDB/cache, applies per-worker HTTP/SOCKS proxy rules
+through AndroidX WebKit (including an in-process authenticated relay for
+HTTP/SOCKS5 credentials), and applies the selected device profile at WebView and
+JavaScript level. It does not yet provide raw-CDP-level system timezone,
+WebRTC/network-stack or browser-engine fingerprint controls.
+For that final parity, download a signed Android browser-engine companion designed for
+AutoPilot. Do not download an arbitrary desktop Chromium archive.
 
 ## What the automation agent does
 

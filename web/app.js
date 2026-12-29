@@ -1222,6 +1222,11 @@ function stepLabel(step){
   return {NAVIGATE:'Navigate',CLICK:'Click',INPUT_TEXT:'Type text',PRESS_ENTER:'Press Enter',WAIT_TIME:'Wait',WAIT_SELECTOR:'Wait element',SMART_SCROLL:'Scroll down',AUTO_CLICK:'Auto-click',DISMISS_POPUPS:'Dismiss popups',EXTRACT_TEXT:'Extract text',RUN_JS:'Run JS'}[step.action]||step.action;
 }
 async function chrGet(path){
+  // Android routes Chromium-compatible calls through the separate engine
+  // companion exposed by the controller. The web workflow keeps one contract.
+  if(typeof window!=='undefined' && window.AutoKillEngine && typeof window.AutoKillEngine.get==='function'){
+    try{ return JSON.parse(window.AutoKillEngine.get(path)); }catch{}
+  }
   for(const base of chrBases()){ try{ const r=await fetch(base+path,{signal:AbortSignal.timeout(8000)}); if(r.ok) return await r.json(); }catch{} }
   return null;
 }
@@ -2650,10 +2655,22 @@ function chrRefreshImgs(t){
       if(s){ log(s,'Info',`Tab ${t.tabIndex+1}: live view failed (stale page?) — reconnecting…`); resetTabSchedule(s,t); const old=t.chrPageId; t.chrPageId=null; if(old) chrPost('/v1/chromium/close',{pageId:old}).catch(()=>{}); ensureChromium(s,t); }
     }
     if(t._chrErrs>=3) t._chrDead=true; };
+  if(typeof window!=='undefined' && window.AutoKillEngine && typeof window.AutoKillEngine.get==='function'){
+    try{
+      const shot=JSON.parse(window.AutoKillEngine.get('/v1/chromium/screenshot?pageId='+encodeURIComponent(t.chrPageId)+'&t='+Date.now()));
+      if(shot&&shot.base64){ pre.src='data:image/jpeg;base64,'+shot.base64; return; }
+    }catch{}
+  }
   pre.src=url;
 }
 function chrBases(){ return ['', 'http://127.0.0.1:8787', 'http://localhost:8787'].filter((v,i,a)=>a.indexOf(v)===i); } // same-origin first (8787 prod, 8799 e2e), then fallbacks
 async function chrPost(path,obj){
+  if(typeof window!=='undefined' && window.AutoKillEngine && typeof window.AutoKillEngine.call==='function'){
+    try{
+      const j=JSON.parse(window.AutoKillEngine.call(path,JSON.stringify(obj||{})));
+      return {j,base:'native:'};
+    }catch(e){ return {j:{ok:false,error:String(e&&e.message||e)},base:'native:'}; }
+  }
   for(let attempt=0; attempt<2; attempt++){
     for(const base of chrBases()){
       try{ const r=await fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(60000),body:JSON.stringify(obj||{})});

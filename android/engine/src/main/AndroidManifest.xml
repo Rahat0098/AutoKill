@@ -1,0 +1,33 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <permission
+        android:name="com.autokill.engine.permission.BIND_ENGINE"
+        android:protectionLevel="signature" />
+
+    <application
+        android:allowBackup="false"
+        android:label="AutoKill Browser Engine"
+        android:usesCleartextTraffic="false">
+        <service
+            android:name=".EngineService"
+            android:exported="true"
+            android:foregroundServiceType="dataSync"
+            android:permission="com.autokill.engine.permission.BIND_ENGINE">
+            <intent-filter>
+                <action android:name="com.autokill.engine.BIND" />
+            </intent-filter>
+        </service>
+        <service android:name=".TabWorkerService0" android:exported="false" android:process=":tab0" />
+        <service android:name=".TabWorkerService1" android:exported="false" android:process=":tab1" />
+        <service android:name=".TabWorkerService2" android:exported="false" android:process=":tab2" />
+        <service android:name=".TabWorkerService3" android:exported="false" android:process=":tab3" />
+        <service android:name=".TabWorkerService4" android:exported="false" android:process=":tab4" />
+        <service android:name=".TabWorkerService5" android:exported="false" android:process=":tab5" />
+        <service android:name=".TabWorkerService6" android:exported="false" android:process=":tab6" />
+        <service android:name=".TabWorkerService7" android:exported="false" android:process=":tab7" />
+    </application>
+</manifest>

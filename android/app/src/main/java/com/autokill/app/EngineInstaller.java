@@ -2,6 +2,9 @@ package com.autokill.app;
 
 import android.app.DownloadManager;
 import android.content.Context;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.Signature;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -9,10 +12,15 @@ import android.os.Environment;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.BufferedReader;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.security.MessageDigest;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -24,18 +32,28 @@ import java.util.concurrent.Executors;
  */
 final class EngineInstaller {
     private static final ExecutorService IO = Executors.newSingleThreadExecutor();
+    private static final String PREFS = "engine_downloads";
 
     static final class Release {
         final String version;
         final String url;
         final String sha256;
         final long size;
+        final String packageName;
+        final String certificateSha256;
 
         Release(String version, String url, String sha256, long size) {
+            this(version, url, sha256, size, "", "");
+        }
+
+        Release(String version, String url, String sha256, long size,
+                String packageName, String certificateSha256) {
             this.version = version;
             this.url = url;
             this.sha256 = sha256;
             this.size = size;
+            this.packageName = packageName;
+            this.certificateSha256 = certificateSha256;
         }
 
         String sizeText() {
@@ -66,6 +84,7 @@ final class EngineInstaller {
                     while ((line = r.readLine()) != null) body.append(line);
                 }
                 JSONObject root = new JSONObject(body.toString());
+                String packageName = root.optString("package", "com.autokill.engine");
                 JSONArray releases = root.optJSONArray("releases");
                 if (releases == null) throw new Exception("manifest has no releases");
                 for (String abi : Build.SUPPORTED_ABIS) {
@@ -75,8 +94,10 @@ final class EngineInstaller {
                         String url = item.optString("url");
                         String hash = item.optString("sha256");
                         if (!url.startsWith("https://") || hash.length() != 64) continue;
+                        String certificate = item.optString("certificateSha256",
+                                item.optString("certificate", ""));
                         release = new Release(item.optString("version", "unknown"), url, hash,
-                                item.optLong("size", -1));
+                                item.optLong("size", -1), packageName, certificate);
                         break;
                     }
                     if (release != null) break;
@@ -148,6 +169,117 @@ final class EngineInstaller {
                 DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
         request.setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS,
                 "autokill-engine-" + release.version + ".apk");
-        return ((DownloadManager) context.getSystemService(Context.DOWNLOAD_SERVICE)).enqueue(request);
+        long id = ((DownloadManager) context.getSystemService(Context.DOWNLOAD_SERVICE)).enqueue(request);
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putString(key(id, "sha256"), lower(release.sha256))
+                .putString(key(id, "package"), release.packageName == null
+                        ? "" : release.packageName)
+                .putString(key(id, "certificate"), lower(release.certificateSha256))
+                .putLong(key(id, "size"), release.size)
+                .apply();
+        return id;
+    }
+
+    /**
+     * Verifies the downloaded bytes and APK identity before Android's package
+     * installer is opened. Returns null when valid, otherwise a user-safe
+     * failure message.
+     */
+    static String verifyDownloaded(Context context, Uri uri, long id) {
+        if (uri == null) return "download URI unavailable";
+        android.content.SharedPreferences prefs =
+                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        String expectedHash = prefs.getString(key(id, "sha256"), "");
+        String expectedPackage = prefs.getString(key(id, "package"), "");
+        String expectedCertificate = prefs.getString(key(id, "certificate"), "");
+        long expectedSize = prefs.getLong(key(id, "size"), -1);
+        File temp = new File(context.getCacheDir(), "engine-verify-" + id + ".apk");
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            long bytes = 0;
+            try (InputStream input = context.getContentResolver().openInputStream(uri);
+                 FileOutputStream output = new FileOutputStream(temp)) {
+                if (input == null) throw new Exception("cannot read downloaded APK");
+                byte[] buffer = new byte[64 * 1024];
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    digest.update(buffer, 0, count);
+                    output.write(buffer, 0, count);
+                    bytes += count;
+                }
+            }
+            if (expectedSize > 0 && bytes != expectedSize) {
+                return "engine size mismatch";
+            }
+            if (!expectedHash.isEmpty()
+                    && !expectedHash.equalsIgnoreCase(hex(digest.digest()))) {
+                return "engine SHA-256 verification failed";
+            }
+            if (expectedPackage.isEmpty() && expectedCertificate.isEmpty()) return null;
+
+            PackageManager pm = context.getPackageManager();
+            int flags = Build.VERSION.SDK_INT >= 28
+                    ? PackageManager.GET_SIGNING_CERTIFICATES
+                    : PackageManager.GET_SIGNATURES;
+            PackageInfo info = pm.getPackageArchiveInfo(temp.getAbsolutePath(), flags);
+            if (info == null || info.applicationInfo == null) {
+                return "downloaded file is not a valid APK";
+            }
+            if (!expectedPackage.isEmpty() && !expectedPackage.equals(info.packageName)) {
+                return "downloaded APK package is not the AutoKill engine";
+            }
+            if (!expectedCertificate.isEmpty()) {
+                Signature[] signatures;
+                if (Build.VERSION.SDK_INT >= 28 && info.signingInfo != null) {
+                    signatures = info.signingInfo.getApkContentsSigners();
+                } else {
+                    signatures = info.signatures;
+                }
+                if (signatures == null || signatures.length == 0) {
+                    return "engine signing certificate unavailable";
+                }
+                boolean matched = false;
+                for (Signature signature : signatures) {
+                    MessageDigest certDigest = MessageDigest.getInstance("SHA-256");
+                    certDigest.update(signature.toByteArray());
+                    if (expectedCertificate.equalsIgnoreCase(hex(certDigest.digest()))) {
+                        matched = true;
+                        break;
+                    }
+                }
+                if (!matched) return "engine certificate verification failed";
+            }
+            return null;
+        } catch (Exception e) {
+            return e.getMessage() == null ? "engine verification failed" : e.getMessage();
+        } finally {
+            // The original DownloadManager content URI remains available to
+            // Android's installer after verification.
+            //noinspection ResultOfMethodCallIgnored
+            temp.delete();
+        }
+    }
+
+    static void forgetDownload(Context context, long id) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .remove(key(id, "sha256"))
+                .remove(key(id, "package"))
+                .remove(key(id, "certificate"))
+                .remove(key(id, "size"))
+                .apply();
+    }
+
+    private static String key(long id, String field) {
+        return id + "." + field;
+    }
+
+    private static String lower(String value) {
+        return value == null ? "" : value.toLowerCase(Locale.US);
+    }
+
+    private static String hex(byte[] bytes) {
+        StringBuilder out = new StringBuilder(bytes.length * 2);
+        for (byte value : bytes) out.append(String.format(Locale.US, "%02x", value & 0xff));
+        return out.toString();
     }
 }

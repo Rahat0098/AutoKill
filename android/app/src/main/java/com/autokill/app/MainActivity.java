@@ -2,6 +2,7 @@ package com.autokill.app;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
@@ -29,15 +30,27 @@ public final class MainActivity extends Activity {
     private WebView web;
     private EngineInstaller.Release engineRelease;
     private TextView engineStatus;
+    private TextView engineConnectionStatus;
     private Button engineButton;
     private TextView shizukuStatus;
     private Button shizukuButton;
     private Button continueButton;
     private static final int SHIZUKU_REQUEST_CODE = 7001;
+    private EngineClient engineClient;
+    private boolean shizukuReady;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        engineClient = new EngineClient(this, available -> {
+            if (engineConnectionStatus != null) {
+                engineConnectionStatus.setText(available
+                        ? "Android browser engine connected"
+                        : "Android browser engine is not installed or not running");
+            }
+            updateContinueButton();
+        });
+        engineClient.bind();
         showDependencyScreen();
     }
 
@@ -63,6 +76,8 @@ public final class MainActivity extends Activity {
                 14));
         engineStatus = text("Checking latest signed engine release…", 14);
         root.addView(engineStatus);
+        engineConnectionStatus = text("Checking installed browser engine…", 14);
+        root.addView(engineConnectionStatus);
         root.addView(text("1. AutoKill Android Browser Engine — Required\n"
                 + "2. Shizuku — Required for advanced access\n"
                 + "3. Proxy credentials — Optional\n\n"
@@ -89,6 +104,7 @@ public final class MainActivity extends Activity {
         root.addView(continueButton);
         setContentView(root);
         checkShizuku();
+        checkEngineConnection();
         EngineInstaller.fetch(ENGINE_MANIFEST_URL, (release, error) -> {
             engineRelease = release;
             if (release == null) {
@@ -109,6 +125,27 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (shizukuStatus != null) checkShizuku();
+        if (engineConnectionStatus != null) checkEngineConnection();
+    }
+
+    private void updateContinueButton() {
+        if (continueButton != null) {
+            // Shizuku is only needed for optional advanced system-access
+            // features. The browser engine is the only dependency required to
+            // open the normal AutoKill UI.
+            continueButton.setEnabled(engineClient != null
+                    && engineClient.isConnected());
+        }
+    }
+
+    private void checkEngineConnection() {
+        if (engineClient != null) engineClient.bind();
+        if (engineConnectionStatus != null) {
+            engineConnectionStatus.setText(engineClient != null && engineClient.isAvailable()
+                    ? "Android browser engine connected"
+                    : "Android browser engine is not installed or not running");
+        }
+        updateContinueButton();
     }
 
     private boolean shizukuGranted() {
@@ -123,28 +160,32 @@ public final class MainActivity extends Activity {
     private void checkShizuku() {
         try {
             if (!Shizuku.pingBinder()) {
+                shizukuReady = false;
                 shizukuStatus.setText("Shizuku is not running. Start Shizuku first.");
                 shizukuButton.setText("Download Shizuku");
                 shizukuButton.setEnabled(true);
-                continueButton.setEnabled(false);
+                updateContinueButton();
                 return;
             }
             if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
+                shizukuReady = true;
                 shizukuStatus.setText("Shizuku permission granted");
                 shizukuButton.setText("Shizuku ready");
                 shizukuButton.setEnabled(false);
-                continueButton.setEnabled(true);
+                updateContinueButton();
             } else {
+                shizukuReady = false;
                 shizukuStatus.setText("Shizuku is running, but AutoKill permission is not granted.");
                 shizukuButton.setText("Grant Shizuku permission");
                 shizukuButton.setEnabled(true);
-                continueButton.setEnabled(false);
+                updateContinueButton();
             }
         } catch (Throwable e) {
+            shizukuReady = false;
             shizukuStatus.setText("Shizuku app is not installed.");
             shizukuButton.setText("Download Shizuku");
             shizukuButton.setEnabled(true);
-            continueButton.setEnabled(false);
+            updateContinueButton();
         }
     }
 
@@ -203,6 +244,11 @@ public final class MainActivity extends Activity {
     }
 
     private void openSharedUi() {
+        if (engineClient == null || !engineClient.isConnected()) {
+            Toast.makeText(this, "Install and start the AutoKill browser engine first",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
         web = new WebView(this);
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -210,8 +256,16 @@ public final class MainActivity extends Activity {
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         web.setWebViewClient(new WebViewClient());
+        web.addJavascriptInterface(engineClient, "AutoKillEngine");
         web.loadUrl("file:///android_asset/web/index.html");
         setContentView(web);
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (engineClient != null) engineClient.unbind();
+        if (web != null) web.destroy();
+        super.onDestroy();
     }
 
     @Override

@@ -15,7 +15,7 @@ code copied). See `docs/` for the recon write-ups.
 | `backend/` | Node server: static web serving + API + Chromium CDP driver (`chromium.js`), SOCKS helpers (`socks.js`), store (`db.js`). |
 | `docs/` | Recon summary, backend contract notes, native port spec, and `MEMORY-LOG.md` (project history / decisions). |
 | `tests/` | Python UI test suites (drive the real app in Chromium) + fixtures (`http_status_srv.py`, `auth_socks_real.cjs`, `ensure_servers.sh`). |
-| `android/` | AutoKill Android controller shell and Gradle project; the browser engine is intentionally downloaded separately. |
+| `android/` | AutoKill controller APK plus the separately installable browser-engine companion and Binder bridge. |
 
 ## Run
 
@@ -56,13 +56,13 @@ They use **test-only dummy credentials**; no real proxy logins are stored in thi
 The web clone uses a local device profile and does not require Google or email sign-in.
 The native APK dependency plan is documented in [`docs/APK-DEPENDENCIES.md`](docs/APK-DEPENDENCIES.md).
 
-## Android APK
+## Android APKs
 
-The Android project is under `android/`. Open it in Android Studio with SDK 35 and
-build `:app:assembleDebug`. The current shell shows the first-run dependency screen
-and loads the shared UI assets. Full native automation still requires publishing the
-signed `AutoKill Android Browser Engine` companion and implementing the Binder/AIDL
-bridge described in [`docs/AUTOKILL-ANDROID-PORT.md`](docs/AUTOKILL-ANDROID-PORT.md).
+The Android project is under `android/`. It now builds two APKs:
+
+- `:engine:assembleDebug` — `com.autokill.engine`, the isolated browser-engine
+  companion with a signature-protected Binder bridge.
+- `:app:assembleDebug` — `com.autokill.app`, the controller and shared UI.
 
 On a desktop build machine:
 
@@ -72,14 +72,30 @@ gradle wrapper --gradle-version 8.7
 ./gradlew assembleDebug
 ```
 
-The APK will be written to `android/app/build/outputs/apk/debug/app-debug.apk`.
+Install the engine before the controller, using the same signing key for both:
+
+```bash
+adb install -r engine/build/outputs/apk/debug/engine-debug.apk
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+The companion currently uses Android System WebView with one worker process and
+data directory per tab (up to eight tabs). Cookies, localStorage, IndexedDB,
+cache, permissions and service-worker data are therefore not shared between
+live tabs. Each tab also receives its own device profile (UA, viewport, DPR,
+platform, locale, timezone and JS fingerprint overrides), navigation,
+JavaScript evaluation, DOM click/scroll, typing/key events, downloads/new-tab
+events and screenshots.
+Unauthenticated HTTP/SOCKS proxy override is applied per worker process;
+credentialed HTTP/SOCKS5 proxies use a per-worker authenticated relay.
 
 ### Build from a phone with GitHub Actions
 
 No PC is required. Push to `main` automatically starts `.github/workflows/build-apk.yml`.
 From the GitHub mobile app or browser, open **Actions → Build AutoKill APK → Run workflow**
 and select `main`. When it finishes, open the run, scroll to **Artifacts**, download
-`AutoKill-debug-apk`, extract the ZIP and install `app-debug.apk` on Android.
+`AutoKill-debug-apk`, extract the ZIP and install `engine-debug.apk` first, then
+`app-debug.apk` on Android.
 
 ## Behaviour that must not regress
 
