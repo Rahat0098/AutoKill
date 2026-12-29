@@ -1329,6 +1329,7 @@ function applyNavFailure(s,t,j){
   const errorText=String(j?.errorText||j?.nav?.errorText||'');
   const msg=String(j?.error||j?.nav?.error||errorText||'Navigation failed');
   const blocked=httpStatus>=400 || /ERR_HTTP_RESPONSE_CODE_FAILURE/i.test(errorText);
+  const capacityError=/maximum Android tab count|tab worker \d+ failed/i.test(msg);
   resetTabSchedule(s,t); // stop normal timers + any earlier retry timer
   t.status=blocked?'BLOCKED':'ERROR';
   t.chrError=msg; t.chrErrorText=errorText; t.httpStatus=httpStatus; t.chrErrAt=Date.now(); t._chrDead=false;
@@ -1340,9 +1341,10 @@ function applyNavFailure(s,t,j){
     const p=(S.myProxies||[]).find(x=>x&&proxyKeyHostPort(x)===proxyKeyHostPort(t.proxy));
     if(p){ p.testedError=p.testedError||'SOCKS connection failed'; p.exitIp=null; p.testedAt=Date.now(); }
   }
-  const waitMs=(s.status==='RUNNING'&&!s._stopReq&&!proxyErr)?scheduleTabRetry(s,t):0;
+  const waitMs=(s.status==='RUNNING'&&!s._stopReq&&!proxyErr&&!capacityError)
+    ?scheduleTabRetry(s,t):0;
   const via=t.proxy?`proxy ${t.proxyHost||((t.proxy.host||'')+':'+(t.proxy.port||''))}${t.proxy.username?' [vault]':''}`:'direct';
-  log(s, t.proxy?'Proxy':'Tab', `Tab ${t.tabIndex+1}: ${via} — ${blocked?'blocked':'failed'}: ${msg}${waitMs?` — retrying in ${Math.round(waitMs/1000)}s`:proxyErr?' — proxy could not connect':''}`);
+  log(s, t.proxy?'Proxy':'Tab', `Tab ${t.tabIndex+1}: ${via} — ${blocked?'blocked':'failed'}: ${msg}${waitMs?` — retrying in ${Math.round(waitMs/1000)}s`:proxyErr?' — proxy could not connect':capacityError?' — close another tab or reduce the tab count':''}`);
   save();
   const ov=typeof document!=='undefined'&&document.getElementById('fs-overlay');
   const fsOpen=!!(ov&&!ov.classList.contains('hidden'));

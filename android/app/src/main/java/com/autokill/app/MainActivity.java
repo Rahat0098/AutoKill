@@ -5,11 +5,13 @@ import android.content.Context;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.view.Window;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -42,6 +44,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        configureSystemBars();
         engineClient = new EngineClient(this, available -> {
             if (engineConnectionStatus != null) {
                 engineConnectionStatus.setText(available
@@ -58,6 +61,24 @@ public final class MainActivity extends Activity {
         });
         engineClient.bind();
         showDependencyScreen();
+    }
+
+    private void configureSystemBars() {
+        Window window = getWindow();
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+        window.setStatusBarColor(Color.BLACK);
+        window.setNavigationBarColor(Color.BLACK);
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            window.setNavigationBarDividerColor(Color.BLACK);
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            window.setStatusBarContrastEnforced(false);
+            window.setNavigationBarContrastEnforced(false);
+        }
+        window.getDecorView().setSystemUiVisibility(0);
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(true);
+        }
     }
 
     private TextView text(String value, int size) {
@@ -85,7 +106,7 @@ public final class MainActivity extends Activity {
         engineConnectionStatus = text("Checking installed browser engine…", 14);
         root.addView(engineConnectionStatus);
         root.addView(text("1. AutoKill Android Browser Engine — Required\n"
-                + "2. Shizuku — Required for advanced access\n"
+                 + "2. Shizuku — Optional for advanced access\n"
                 + "3. Proxy credentials — Optional\n\n"
                 + "Total size: calculated from the latest signed release", 15));
 
@@ -129,6 +150,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        configureSystemBars();
         if (shizukuStatus != null) checkShizuku();
         if (engineConnectionStatus != null) checkEngineConnection();
     }
@@ -288,12 +310,28 @@ public final class MainActivity extends Activity {
             return;
         }
         web = new WebView(this);
+        web.setBackgroundColor(Color.BLACK);
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
-        web.setWebViewClient(new WebViewClient());
+        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean onRenderProcessGone(WebView view,
+                    android.webkit.RenderProcessGoneDetail detail) {
+                if (web == view) {
+                    web = null;
+                    Toast.makeText(MainActivity.this,
+                            "The UI renderer restarted. Reconnecting…",
+                            Toast.LENGTH_SHORT).show();
+                    showDependencyScreen();
+                    if (engineClient != null) engineClient.bind();
+                }
+                return true;
+            }
+        });
         web.addJavascriptInterface(engineClient, "AutoKillEngine");
         web.loadUrl("file:///android_asset/web/index.html");
         setContentView(web);

@@ -39,7 +39,9 @@ final class EngineClient {
     private final Listener listener;
     private final Handler main = new Handler(Looper.getMainLooper());
     private volatile IEngineBridge remote;
+    private volatile IBinder remoteBinder;
     private volatile boolean bound;
+    private volatile boolean stopped;
     private int connectionGeneration;
 
     EngineClient(Context context, Listener listener) {
@@ -61,6 +63,7 @@ final class EngineClient {
     }
 
     void bind() {
+        stopped = false;
         if (remote != null) return;
         if (bound) {
             scheduleReconnect();
@@ -96,6 +99,7 @@ final class EngineClient {
     }
 
     void unbind() {
+        stopped = true;
         connectionGeneration++;
         unbindInternal();
     }
@@ -105,21 +109,44 @@ final class EngineClient {
             if (bound) context.unbindService(connection);
         } catch (Throwable ignored) {
         }
+        IBinder oldBinder = remoteBinder;
+        if (oldBinder != null) {
+            try {
+                oldBinder.unlinkToDeath(remoteDeath, 0);
+            } catch (Throwable ignored) {
+            }
+        }
+        remoteBinder = null;
         bound = false;
         remote = null;
         notifyAvailability();
     }
 
     private void scheduleReconnect() {
+        if (stopped) return;
         final int generation = connectionGeneration;
         main.postDelayed(() -> {
-            if (generation == connectionGeneration && remote == null) bind();
+            if (!stopped && generation == connectionGeneration && remote == null) bind();
         }, 3000L);
     }
 
     private final ServiceConnection connection = new ServiceConnection() {
         @Override
         public void onServiceConnected(ComponentName name, IBinder service) {
+            if (stopped) {
+                try {
+                    context.unbindService(this);
+                } catch (Throwable ignored) {
+                }
+                return;
+            }
+            remoteBinder = service;
+            try {
+                service.linkToDeath(remoteDeath, 0);
+            } catch (android.os.RemoteException dead) {
+                handleRemoteGone();
+                return;
+            }
             remote = IEngineBridge.Stub.asInterface(service);
             connectionGeneration++;
             notifyAvailability();
@@ -128,6 +155,7 @@ final class EngineClient {
         @Override
         public void onServiceDisconnected(ComponentName name) {
             remote = null;
+            remoteBinder = null;
             bound = false;
             notifyAvailability();
             scheduleReconnect();
@@ -136,6 +164,7 @@ final class EngineClient {
         @Override
         public void onNullBinding(ComponentName name) {
             remote = null;
+            remoteBinder = null;
             bound = false;
             notifyAvailability();
             scheduleReconnect();
@@ -144,11 +173,22 @@ final class EngineClient {
         @Override
         public void onBindingDied(ComponentName name) {
             remote = null;
+            remoteBinder = null;
             bound = false;
             notifyAvailability();
             scheduleReconnect();
         }
     };
+
+    private final IBinder.DeathRecipient remoteDeath = this::handleRemoteGone;
+
+    private void handleRemoteGone() {
+        main.post(() -> {
+            if (stopped) return;
+            unbindInternal();
+            scheduleReconnect();
+        });
+    }
 
     private void notifyAvailability() {
         if (listener != null) {

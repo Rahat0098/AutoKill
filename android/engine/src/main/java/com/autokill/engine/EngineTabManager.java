@@ -75,7 +75,10 @@ final class EngineTabManager {
             loadWithProxy(created, target);
             return created;
         });
-        awaitLoad(tab);
+        // Do not hold the controller Binder call until a remote page finishes.
+        // Slow sites, captive portals and ad-heavy pages can otherwise make a
+        // newly added tab look frozen for 30 seconds. The tab is returned in
+        // LOADING state and remains available for screenshot/action polling.
         return onMain(() -> tabResult(tab));
     }
 
@@ -90,7 +93,8 @@ final class EngineTabManager {
             loadWithProxy(current, target);
             return current;
         });
-        awaitLoad(tab);
+        // Navigation is intentionally asynchronous for the same reason as
+        // createTab(): a page may keep loading while automation continues.
         return onMain(() -> tabResult(tab));
     }
 
@@ -243,6 +247,15 @@ final class EngineTabManager {
                             : String.valueOf(error.getDescription());
                     finishLoad(tab);
                 }
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView view,
+                    android.webkit.RenderProcessGoneDetail detail) {
+                tab.status = "ERROR";
+                tab.error = "WebView renderer stopped";
+                finishLoad(tab);
+                return true;
             }
         });
         web.setWebChromeClient(new WebChromeClient() {

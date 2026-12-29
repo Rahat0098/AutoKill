@@ -644,6 +644,53 @@ button:focus:not(:focus-visible), a:focus:not(:focus-visible), [role="button"]:f
 /* keep the popup fully opaque: the form behind must never bleed through */
 .modal-card{ background:#0f0f0f !important; }
 
+/* Android WebView is edge-to-edge on recent releases. Keep the application
+   vertically scrollable but never horizontally draggable: large controls,
+   specular highlights and fixed navigation must not widen the viewport. */
+html{
+  width:100%;
+  max-width:100%;
+  min-height:100%;
+  overflow-x:hidden;
+  background:#000;
+}
+body{
+  width:100%;
+  max-width:100%;
+  min-width:0;
+  min-height:100dvh;
+  overflow-x:hidden;
+  overscroll-behavior-x:none;
+  touch-action:pan-y;
+  background:#000 !important;
+}
+#app,#main{
+  width:100%;
+  max-width:100%;
+  min-width:0;
+  overflow-x:clip;
+}
+#main{
+  padding-top:calc(18px + env(safe-area-inset-top));
+  padding-bottom:calc(118px + env(safe-area-inset-bottom));
+}
+.section,.card,.row,.section-body,.section-head,.nested,.toggle-group,
+.step-row,.btn-row,.field-grid,.stats-grouped{
+  min-width:0;
+  max-width:100%;
+}
+.row > *, .btn-row > *{ min-width:0; }
+.specular-button{ overflow:hidden; }
+#tabbar{
+  left:12px;
+  right:12px;
+  width:auto;
+  max-width:430px;
+  margin-inline:auto;
+  transform:none;
+  bottom:calc(8px + env(safe-area-inset-bottom));
+}
+
 /* ---- Tabs & Timing: clean tabs stepper (minus / count / plus) ---- */
 .tabs-stepper{
   display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); align-items:center; gap:10px;

@@ -4,8 +4,10 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
+import android.app.ActivityManager;
 import android.os.Bundle;
 import android.os.IBinder;
+import android.os.RemoteException;
 
 import com.autokill.bridge.IEngineBridge;
 
@@ -20,7 +22,7 @@ import java.util.concurrent.TimeUnit;
  * keep cookies/localStorage/cache isolated without sharing Chrome's process.
  */
 final class EngineTabRouter {
-    private static final long CONNECT_TIMEOUT_MS = 15000L;
+    private static final long CONNECT_TIMEOUT_MS = 7000L;
     // A separate WebView process is intentionally expensive. Four isolated
     // slots cover normal sessions while avoiding eight simultaneous renderer
     // processes on low-memory phones.
@@ -33,10 +35,23 @@ final class EngineTabRouter {
 
     private final Context context;
     private final Map<String, Slot> tabs = new HashMap<>();
-    private final Slot[] slots = new Slot[WORKER_SERVICES.length];
+    private final Slot[] slots;
 
     EngineTabRouter(Context context) {
         this.context = context.getApplicationContext();
+        int count = WORKER_SERVICES.length;
+        try {
+            ActivityManager manager = (ActivityManager)
+                    this.context.getSystemService(Context.ACTIVITY_SERVICE);
+            if (manager != null && (manager.isLowRamDevice()
+                    || manager.getMemoryClass() <= 192)) {
+                count = 2;
+            } else if (manager != null && manager.getMemoryClass() <= 256) {
+                count = 3;
+            }
+        } catch (Throwable ignored) {
+        }
+        slots = new Slot[count];
         for (int i = 0; i < slots.length; i++) slots[i] = new Slot(i);
     }
 
@@ -44,9 +59,17 @@ final class EngineTabRouter {
         if (tabs.containsKey(tabId)) return error("tab already exists: " + tabId);
         Slot slot = freeSlot();
         if (slot == null) return error("maximum Android tab count reached (" + slots.length + ")");
-        Bundle result = slot.create(tabId, url, options);
+        Bundle result;
+        try {
+            result = slot.create(tabId, url, options);
+        } catch (Throwable e) {
+            slot.release();
+            return error("tab worker " + slot.index + " failed: "
+                    + (e.getMessage() == null ? String.valueOf(e) : e.getMessage()));
+        }
         if (result != null && result.getBoolean("ok", false)) {
             tabs.put(tabId, slot);
+            slot.tabId = tabId;
         } else {
             slot.release();
         }
@@ -134,6 +157,9 @@ final class EngineTabRouter {
         boolean inUse;
         IEngineBridge bridge;
         ServiceConnection connection;
+        IBinder binder;
+        IBinder.DeathRecipient deathRecipient;
+        String tabId;
 
         Slot(int index) {
             this.index = index;
@@ -155,17 +181,31 @@ final class EngineTabRouter {
                 @Override
                 public void onServiceConnected(ComponentName name, IBinder service) {
                     bridge = IEngineBridge.Stub.asInterface(service);
+                    binder = service;
+                    deathRecipient = () -> handleWorkerGone();
+                    try {
+                        service.linkToDeath(deathRecipient, 0);
+                    } catch (RemoteException dead) {
+                        handleWorkerGone();
+                    }
                     ready.countDown();
                 }
 
                 @Override
                 public void onServiceDisconnected(ComponentName name) {
-                    bridge = null;
+                    handleWorkerGone();
+                    ready.countDown();
                 }
 
                 @Override
                 public void onNullBinding(ComponentName name) {
-                    bridge = null;
+                    handleWorkerGone();
+                    ready.countDown();
+                }
+
+                @Override
+                public void onBindingDied(ComponentName name) {
+                    handleWorkerGone();
                     ready.countDown();
                 }
             };
@@ -186,10 +226,28 @@ final class EngineTabRouter {
             return bridge;
         }
 
-        void release() {
-            IEngineBridge old = bridge;
+        private void handleWorkerGone() {
             bridge = null;
             inUse = false;
+            String oldTab = tabId;
+            tabId = null;
+            if (oldTab != null) {
+                synchronized (EngineTabRouter.this) {
+                    tabs.remove(oldTab);
+                }
+            }
+            if (binder != null && deathRecipient != null) {
+                try {
+                    binder.unlinkToDeath(deathRecipient, 0);
+                } catch (Throwable ignored) {
+                }
+            }
+            binder = null;
+            deathRecipient = null;
+        }
+
+        void release() {
+            handleWorkerGone();
             if (connection != null) {
                 try {
                     context.unbindService(connection);
