@@ -28,7 +28,7 @@ import rikka.shizuku.Shizuku;
  */
 public final class MainActivity extends Activity {
     private static final String ENGINE_MANIFEST_URL =
-            "https://raw.githubusercontent.com/Rahat0098/AutoKill/6f03cf9/engine/manifest.json";
+            "https://raw.githubusercontent.com/Rahat0098/AutoKill/6778874/engine/manifest.json";
     private WebView web;
     private EngineInstaller.Release engineRelease;
     private TextView engineStatus;
