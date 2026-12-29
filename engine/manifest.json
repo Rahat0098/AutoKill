@@ -4,10 +4,10 @@
   "releases": [
     {
       "abi": "arm64-v8a",
-      "version": "1.0.0",
-      "url": "https://github.com/Rahat0098/AutoKill/releases/download/v1.0.0/autokill-engine-release.apk",
+      "version": "1.0.1",
+      "url": "https://github.com/Rahat0098/AutoKill/releases/download/v1.0.1/autokill-engine-release.apk",
       "size": 2743432,
-      "sha256": "d02bf774a0eef1dc2db94c41daf6287980a39e55ddece2db1537aebb8fa187c9",
+      "sha256": "4c80f18704f36d2e0ef3064f60f9497d1ddc7335cbba130a75edd10105754261",
       "certificateSha256": "b497e9471366eebbd1267b4bef01a0ee670a54a560cfb4c96efdff4fc904b712"
     }
   ]
