@@ -179,6 +179,23 @@ final class EngineTabManager {
         }
     }
 
+    void trimMemory(int level) {
+        try {
+            onMain(() -> {
+                for (Tab tab : tabs.values()) {
+                    if (tab.web != null) {
+                        tab.web.clearCache(false);
+                        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
+                            tab.web.freeMemory();
+                        }
+                    }
+                }
+                return null;
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
     private void configure(Tab tab, Bundle options) {
         WebView web = tab.web = new WebView(context);
         WebSettings settings = web.getSettings();
@@ -198,7 +215,10 @@ final class EngineTabManager {
         web.measure(View.MeasureSpec.makeMeasureSpec(tab.width, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(tab.height, View.MeasureSpec.EXACTLY));
         web.layout(0, 0, tab.width, tab.height);
-        web.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        // These WebViews are headless and are rendered into screenshots. A
+        // software layer avoids reserving a GPU surface per worker process.
+        web.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
+        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
         web.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageStarted(WebView view, String url, Bitmap favicon) {

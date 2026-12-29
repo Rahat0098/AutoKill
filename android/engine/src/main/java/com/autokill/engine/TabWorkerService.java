@@ -72,6 +72,12 @@ public class TabWorkerService extends Service {
         super.onDestroy();
     }
 
+    @Override
+    public void onTrimMemory(int level) {
+        if (tabs != null) tabs.trimMemory(level);
+        super.onTrimMemory(level);
+    }
+
     private static Bundle safe(Work work) {
         try {
             return work.run();

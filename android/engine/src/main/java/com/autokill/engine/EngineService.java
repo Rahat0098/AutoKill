@@ -60,32 +60,37 @@ public final class EngineService extends Service {
     }
 
     private void startEngineForeground() {
-        NotificationManager manager = getSystemService(NotificationManager.class);
-        if (Build.VERSION.SDK_INT >= 26) {
-            manager.createNotificationChannel(new NotificationChannel(
-                    CHANNEL, "AutoKill browser engine",
-                    NotificationManager.IMPORTANCE_LOW));
-        }
-        Notification notification;
-        if (Build.VERSION.SDK_INT >= 26) {
-            notification = new Notification.Builder(this, CHANNEL)
-                    .setContentTitle("AutoKill browser engine")
-                    .setContentText("Ready for isolated browser tabs")
-                    .setSmallIcon(android.R.drawable.ic_menu_view)
-                    .setOngoing(true)
-                    .build();
-        } else {
-            notification = new Notification.Builder(this)
-                    .setContentTitle("AutoKill browser engine")
-                    .setContentText("Ready for isolated browser tabs")
-                    .setSmallIcon(android.R.drawable.ic_menu_view)
-                    .setOngoing(true)
-                    .build();
-        }
-        if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(41, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
-        } else {
-            startForeground(41, notification);
+        try {
+            NotificationManager manager = getSystemService(NotificationManager.class);
+            if (Build.VERSION.SDK_INT >= 26) {
+                manager.createNotificationChannel(new NotificationChannel(
+                        CHANNEL, "AutoKill browser engine",
+                        NotificationManager.IMPORTANCE_LOW));
+            }
+            Notification notification;
+            if (Build.VERSION.SDK_INT >= 26) {
+                notification = new Notification.Builder(this, CHANNEL)
+                        .setContentTitle("AutoKill browser engine")
+                        .setContentText("Ready for isolated browser tabs")
+                        .setSmallIcon(android.R.drawable.ic_menu_view)
+                        .setOngoing(true)
+                        .build();
+            } else {
+                notification = new Notification.Builder(this)
+                        .setContentTitle("AutoKill browser engine")
+                        .setContentText("Ready for isolated browser tabs")
+                        .setSmallIcon(android.R.drawable.ic_menu_view)
+                        .setOngoing(true)
+                        .build();
+            }
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(41, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+            } else {
+                startForeground(41, notification);
+            }
+        } catch (Throwable ignored) {
+            // Binding from the foreground controller is still useful when a
+            // device/ROM refuses this optional foreground-service promotion.
         }
     }
 

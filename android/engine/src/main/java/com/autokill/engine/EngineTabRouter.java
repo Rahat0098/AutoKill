@@ -21,15 +21,14 @@ import java.util.concurrent.TimeUnit;
  */
 final class EngineTabRouter {
     private static final long CONNECT_TIMEOUT_MS = 15000L;
+    // A separate WebView process is intentionally expensive. Four isolated
+    // slots cover normal sessions while avoiding eight simultaneous renderer
+    // processes on low-memory phones.
     private static final Class<?>[] WORKER_SERVICES = {
             TabWorkerService0.class,
             TabWorkerService1.class,
             TabWorkerService2.class,
-            TabWorkerService3.class,
-            TabWorkerService4.class,
-            TabWorkerService5.class,
-            TabWorkerService6.class,
-            TabWorkerService7.class
+            TabWorkerService3.class
     };
 
     private final Context context;

@@ -80,7 +80,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
 The companion currently uses Android System WebView with one worker process and
-data directory per tab (up to eight tabs). Cookies, localStorage, IndexedDB,
+data directory per tab (up to four tabs). Cookies, localStorage, IndexedDB,
 cache, permissions and service-worker data are therefore not shared between
 live tabs. Each tab also receives its own device profile (UA, viewport, DPR,
 platform, locale, timezone and JS fingerprint overrides), navigation,

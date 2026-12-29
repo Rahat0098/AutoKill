@@ -5,7 +5,7 @@ Android-compatible companion engine is published. Do not put a desktop Chromium
 binary here.
 
 The source companion is `android/engine/` and builds as package
-`com.autokill.engine`. It currently hosts up to eight isolated Android System
+`com.autokill.engine`. It currently hosts up to four isolated Android System
 WebView worker processes (one data directory per tab, isolating cookies,
 localStorage, IndexedDB and cache), applies unauthenticated HTTP/SOCKS proxy
 rules per worker (with a localhost relay for credentials), and exposes the
